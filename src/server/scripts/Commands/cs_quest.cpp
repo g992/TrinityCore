@@ -54,12 +54,229 @@ public:
             { "objective",  objectiveCommandTable },
             { "remove",     HandleQuestRemove,      rbac::RBAC_PERM_COMMAND_QUEST_REMOVE,   Console::No },
             { "reward",     HandleQuestReward,      rbac::RBAC_PERM_COMMAND_QUEST_REWARD,   Console::No },
+            { "sim",        HandleQuestSim,         rbac::RBAC_PERM_COMMAND_QUEST_ADD,      Console::No },
         };
         static ChatCommandTable commandTable =
         {
             { "quest", questCommandTable }
         };
         return commandTable;
+    }
+
+    static char const* SimObjectiveTypeName(uint8 type)
+    {
+        switch (type)
+        {
+            case QUEST_OBJECTIVE_MONSTER:               return "MONSTER";
+            case QUEST_OBJECTIVE_ITEM:                  return "ITEM";
+            case QUEST_OBJECTIVE_GAMEOBJECT:            return "GAMEOBJECT";
+            case QUEST_OBJECTIVE_TALKTO:                return "TALKTO";
+            case QUEST_OBJECTIVE_CURRENCY:              return "CURRENCY";
+            case QUEST_OBJECTIVE_LEARNSPELL:            return "LEARNSPELL";
+            case QUEST_OBJECTIVE_MIN_REPUTATION:        return "MIN_REPUTATION";
+            case QUEST_OBJECTIVE_MAX_REPUTATION:        return "MAX_REPUTATION";
+            case QUEST_OBJECTIVE_MONEY:                 return "MONEY";
+            case QUEST_OBJECTIVE_PLAYERKILLS:           return "PLAYERKILLS";
+            case QUEST_OBJECTIVE_AREATRIGGER:           return "AREATRIGGER";
+            case QUEST_OBJECTIVE_WINPETBATTLEAGAINSTNPC:return "WINPETBATTLE";
+            case QUEST_OBJECTIVE_DEFEATBATTLEPET:       return "DEFEATBATTLEPET";
+            case QUEST_OBJECTIVE_CRITERIA_TREE:         return "CRITERIA_TREE";
+            case QUEST_OBJECTIVE_PROGRESS_BAR:          return "PROGRESS_BAR";
+            case QUEST_OBJECTIVE_HAVE_CURRENCY:         return "HAVE_CURRENCY";
+            case QUEST_OBJECTIVE_OBTAIN_CURRENCY:       return "OBTAIN_CURRENCY";
+            case QUEST_OBJECTIVE_INCREASE_REPUTATION:   return "INCREASE_REPUTATION";
+            case QUEST_OBJECTIVE_KILL_WITH_LABEL:       return "KILL_WITH_LABEL";
+            default:                                    return "OTHER";
+        }
+    }
+
+    using SimSpawnCounts = std::unordered_map<uint32, std::pair<uint32, uint32>>;
+
+    static std::pair<uint32, uint32> GetSimSpawnCount(SimSpawnCounts const& counts, uint32 entry)
+    {
+        auto itr = counts.find(entry);
+        return itr != counts.end() ? itr->second : std::pair<uint32, uint32>(0, 0);
+    }
+
+    static void BuildSimSpawnIndexes(uint32 mapId, SimSpawnCounts& creatures, SimSpawnCounts& gameObjects)
+    {
+        for (auto const& pair : sObjectMgr->GetAllCreatureData())
+        {
+            std::pair<uint32, uint32>& counts = creatures[pair.second.id];
+            ++counts.first;
+            if (pair.second.mapId == mapId)
+                ++counts.second;
+        }
+
+        for (auto const& pair : sObjectMgr->GetAllGameObjectData())
+        {
+            std::pair<uint32, uint32>& counts = gameObjects[pair.second.id];
+            ++counts.first;
+            if (pair.second.mapId == mapId)
+                ++counts.second;
+        }
+    }
+
+    static bool SimulateQuestObjectives(ChatHandler* handler, Player* player, Quest const* quest)
+    {
+        uint32 questId = quest->GetQuestId();
+
+        QuestStatus oldStatus = player->GetQuestStatus(questId);
+        if (oldStatus != QUEST_STATUS_NONE)
+        {
+            handler->PSendSysMessage("[qsim] %u: quest already in log (status %u), simulation skipped", questId, uint32(oldStatus));
+            return false;
+        }
+
+        if (!player->CanAddQuest(quest, false))
+        {
+            handler->PSendSysMessage("[qsim] %u: CanAddQuest = false, server would refuse to give this quest", questId);
+            return false;
+        }
+
+        bool hasStoringObjective = false;
+        for (QuestObjective const& objective : quest->GetObjectives())
+            if (objective.IsStoringValue())
+                hasStoringObjective = true;
+
+        if (!hasStoringObjective)
+        {
+            handler->PSendSysMessage("[qsim] %u: no accumulating objectives (scripted or auto-complete quest)", questId);
+            return true;
+        }
+
+        player->AddQuestAndCheckCompletion(quest, nullptr);
+
+        bool ok = true;
+        for (QuestObjective const& objective : quest->GetObjectives())
+        {
+            if (!objective.IsStoringValue())
+                continue;
+
+            int32 before = player->GetQuestObjectiveData(objective);
+            player->UpdateQuestObjectiveProgress(QuestObjectiveType(objective.Type), objective.ObjectID, int64(objective.Amount));
+            int32 after = player->GetQuestObjectiveData(objective);
+
+            bool credited = after > before;
+            if (!credited)
+                ok = false;
+
+            handler->PSendSysMessage("[qsim] %u obj %u %s target=%d amount=%d credit=%d->%d %s",
+                questId, objective.ID, SimObjectiveTypeName(objective.Type), objective.ObjectID, objective.Amount,
+                before, after, credited ? "CREDIT_OK" : "CREDIT_FAIL");
+        }
+
+        player->RemoveActiveQuest(questId, false);
+
+        return ok;
+    }
+
+    static bool HandleQuestSim(ChatHandler* handler, uint32 questId)
+    {
+        Player* player = handler->getSelectedPlayerOrSelf();
+        if (!player)
+        {
+            handler->SendSysMessage(LANG_NO_CHAR_SELECTED);
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+
+        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+        if (!quest)
+        {
+            handler->PSendSysMessage("[qsim] quest %u not found in quest_template", questId);
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+
+        SimSpawnCounts creatureSpawns;
+        SimSpawnCounts gameObjectSpawns;
+        BuildSimSpawnIndexes(player->GetMapId(), creatureSpawns, gameObjectSpawns);
+
+        handler->PSendSysMessage("[qsim] %u \"%s\" zoneOrSort=%d map=%u player=%s",
+            questId, quest->GetLogTitle().c_str(), quest->GetZoneOrSort(), player->GetMapId(), player->GetName().c_str());
+
+        bool broken = false;
+        QuestObjectives const& objectives = quest->GetObjectives();
+        if (objectives.empty())
+            handler->PSendSysMessage("[qsim] %u: no objectives in quest_template (scripted quest)", questId);
+
+        for (QuestObjective const& objective : objectives)
+        {
+            if (objective.Type == QUEST_OBJECTIVE_MONSTER || objective.Type == QUEST_OBJECTIVE_TALKTO || objective.Type == QUEST_OBJECTIVE_KILL_WITH_LABEL)
+            {
+                CreatureTemplate const* creatureTemplate = sObjectMgr->GetCreatureTemplate(uint32(objective.ObjectID));
+                std::pair<uint32, uint32> counts = GetSimSpawnCount(creatureSpawns, uint32(objective.ObjectID));
+                bool bad = !creatureTemplate || counts.first == 0;
+                if (bad)
+                    broken = true;
+
+                handler->PSendSysMessage("[qsim] %u obj %u %s entry=%d \"%s\" amount=%d spawns=%u onMap=%u %s",
+                    questId, objective.ID, SimObjectiveTypeName(objective.Type), objective.ObjectID,
+                    creatureTemplate ? creatureTemplate->Name.c_str() : "MISSING_TEMPLATE", objective.Amount,
+                    counts.first, counts.second, bad ? "BROKEN" : "ok");
+            }
+            else if (objective.Type == QUEST_OBJECTIVE_GAMEOBJECT)
+            {
+                GameObjectTemplate const* gameObjectTemplate = sObjectMgr->GetGameObjectTemplate(uint32(objective.ObjectID));
+                std::pair<uint32, uint32> counts = GetSimSpawnCount(gameObjectSpawns, uint32(objective.ObjectID));
+                bool bad = !gameObjectTemplate || counts.first == 0;
+                if (bad)
+                    broken = true;
+
+                handler->PSendSysMessage("[qsim] %u obj %u GAMEOBJECT entry=%d \"%s\" amount=%d spawns=%u onMap=%u %s",
+                    questId, objective.ID, objective.ObjectID,
+                    gameObjectTemplate ? gameObjectTemplate->name.c_str() : "MISSING_TEMPLATE", objective.Amount,
+                    counts.first, counts.second, bad ? "BROKEN" : "ok");
+            }
+            else if (objective.Type == QUEST_OBJECTIVE_ITEM)
+            {
+                ItemTemplate const* itemTemplate = sObjectMgr->GetItemTemplate(uint32(objective.ObjectID));
+                if (!itemTemplate)
+                    broken = true;
+
+                handler->PSendSysMessage("[qsim] %u obj %u ITEM entry=%d \"%s\" amount=%d %s",
+                    questId, objective.ID, objective.ObjectID,
+                    itemTemplate ? itemTemplate->GetName(handler->GetSessionDbcLocale()) : "MISSING_TEMPLATE", objective.Amount,
+                    itemTemplate ? "ok" : "BROKEN");
+            }
+            else
+            {
+                handler->PSendSysMessage("[qsim] %u obj %u %s target=%d amount=%d (no spawn check for this type)",
+                    questId, objective.ID, SimObjectiveTypeName(objective.Type), objective.ObjectID, objective.Amount);
+            }
+        }
+
+        uint32 creatureGivers = 0;
+        uint32 creatureGiversSpawned = 0;
+        auto creatureGiverBounds = sObjectMgr->GetCreatureQuestInvolvedRelationReverseBounds(questId);
+        for (auto itr = creatureGiverBounds.begin(); itr != creatureGiverBounds.end(); ++itr)
+        {
+            ++creatureGivers;
+            if (GetSimSpawnCount(creatureSpawns, itr->second).first != 0)
+                ++creatureGiversSpawned;
+        }
+
+        uint32 gameObjectGivers = 0;
+        uint32 gameObjectGiversSpawned = 0;
+        auto gameObjectGiverBounds = sObjectMgr->GetGOQuestInvolvedRelationReverseBounds(questId);
+        for (auto itr = gameObjectGiverBounds.begin(); itr != gameObjectGiverBounds.end(); ++itr)
+        {
+            ++gameObjectGivers;
+            if (GetSimSpawnCount(gameObjectSpawns, itr->second).first != 0)
+                ++gameObjectGiversSpawned;
+        }
+
+        if (creatureGivers == 0 && gameObjectGivers == 0)
+            handler->PSendSysMessage("[qsim] %u: no quest giver relations (creature_queststarter/ender, gameobject_queststarter/ender)", questId);
+        else
+            handler->PSendSysMessage("[qsim] %u givers: npc=%u spawned=%u go=%u spawned=%u",
+                questId, creatureGivers, creatureGiversSpawned, gameObjectGivers, gameObjectGiversSpawned);
+
+        bool simulated = SimulateQuestObjectives(handler, player, quest);
+
+        handler->PSendSysMessage("[qsim] VERDICT %u: %s", questId, (broken || !simulated) ? "FAIL" : "PASS");
+        return true;
     }
 
     static bool HandleQuestAdd(ChatHandler* handler, Quest const* quest)
