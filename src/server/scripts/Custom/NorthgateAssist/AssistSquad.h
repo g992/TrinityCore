@@ -7,6 +7,7 @@
 
 #include "AssistTypes.h"
 #include "ObjectGuid.h"
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -16,6 +17,9 @@ class Unit;
 
 namespace NorthgateAssist
 {
+    // Server -> NorthgateAssist addon message (prefix "NGAssist")
+    void SendAssistAddonMessage(Player* player, std::string_view message);
+
     struct AssistMember
     {
         ObjectGuid guid;
@@ -52,6 +56,7 @@ namespace NorthgateAssist
 
         Creature* AddBot(Player* owner, AssistSpec spec);
         void DismissAll();
+        void ReplaceAll(Player* owner, AssistSpec spec); // open-world companion swap
         bool DismissBot(ObjectGuid botGuid);
         void CleanupInvalidMembers(Player* owner);
 
@@ -75,7 +80,15 @@ namespace NorthgateAssist
         uint32 GetIncomingHeal(ObjectGuid targetGuid, ObjectGuid excludeCaster = ObjectGuid::Empty) const;
         void PruneExpiredHeals();
 
+        // Client presentation: bots in the owner's party frames + state for the NorthgateAssist addon
+        void UpdateClientState(Player* owner, bool pushAddonState);
+        void ClearVirtualParty(Player* owner);
+        void MarkDirty() { _partyDirty = true; }
+
     private:
+        void SendVirtualParty(Player* owner);
+        void SendVirtualMemberStates(Player* owner);
+        void SendAddonState(Player* owner);
         void RebalanceRoles();
         uint32 GetMaxAllowedBots(Player* owner) const;
 
@@ -85,6 +98,10 @@ namespace NorthgateAssist
         bool _stayInPlace = false;
         std::vector<AssistMember> _members;
         std::unordered_map<ObjectGuid, std::vector<IncomingHealEntry>> _incomingHeals;
+
+        ObjectGuid _virtualPartyGuid;
+        bool _virtualPartyActive = false;
+        bool _partyDirty = true;
     };
 }
 

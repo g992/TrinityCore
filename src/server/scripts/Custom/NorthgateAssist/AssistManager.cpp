@@ -3,6 +3,9 @@
  */
 
 #include "AssistManager.h"
+#include "AssistPairing.h"
+#include "Creature.h"
+#include "ObjectAccessor.h"
 #include "Config.h"
 #include "DB2Structure.h"
 #include "Log.h"
@@ -24,14 +27,20 @@ namespace NorthgateAssist
         _config.damageScale    = sConfigMgr->GetFloatDefault("NorthgateAssist.DamageScale", 0.85f);
         _config.healScale      = sConfigMgr->GetFloatDefault("NorthgateAssist.HealScale", 0.95f);
         _config.healthScale    = sConfigMgr->GetFloatDefault("NorthgateAssist.HealthScale", 1.00f);
-        _config.maxWorldBots   = sConfigMgr->GetIntDefault("NorthgateAssist.MaxWorldBots", 4);
+        _config.maxWorldBots   = sConfigMgr->GetIntDefault("NorthgateAssist.MaxWorldBots", 1);
+        _config.autoWorldCompanion = sConfigMgr->GetBoolDefault("NorthgateAssist.AutoWorldCompanion", true);
+        _config.virtualParty   = sConfigMgr->GetBoolDefault("NorthgateAssist.VirtualParty", true);
+        _config.soloKillSeconds = sConfigMgr->GetFloatDefault("NorthgateAssist.SoloKillSeconds", 22.0f);
+        _config.stateUpdateMs  = sConfigMgr->GetIntDefault("NorthgateAssist.StateUpdateMs", 1000);
         _config.maxDungeonBots = sConfigMgr->GetIntDefault("NorthgateAssist.MaxDungeonBots", 4);
         _config.maxRaidBots    = sConfigMgr->GetIntDefault("NorthgateAssist.MaxRaidBots", 19);
         _config.reactionMs     = sConfigMgr->GetIntDefault("NorthgateAssist.ReactionMs", 200);
         _config.gcdMs          = sConfigMgr->GetIntDefault("NorthgateAssist.GcdMs", 1500);
 
-        TC_LOG_INFO("server.loading", ">> Loaded NorthgateAssist config (Enabled={}, DmgScale={}, HealScale={})",
-            _config.enabled, _config.damageScale, _config.healScale);
+        TC_LOG_INFO("server.loading", ">> Loaded NorthgateAssist config (Enabled={}, DmgScale={}, HealScale={}, SoloKillSeconds={}, AutoWorldCompanion={}, VirtualParty={})",
+            _config.enabled, _config.damageScale, _config.healScale, _config.soloKillSeconds, _config.autoWorldCompanion, _config.virtualParty);
+
+        AssistPairing::Instance().LoadPairings();
     }
 
     AssistSquad* AssistManager::GetSquad(ObjectGuid ownerGuid)
@@ -172,18 +181,108 @@ namespace NorthgateAssist
         return spawned;
     }
 
+    bool AssistManager::IsOpenWorld(Player const* owner) const
+    {
+        Map const* map = owner ? owner->GetMap() : nullptr;
+        return map && !map->IsDungeon() && !map->IsRaid() && !map->IsBattlegroundOrArena();
+    }
+
+    Creature* AssistManager::EnsureWorldCompanion(Player* owner)
+    {
+        if (!owner || !_config.enabled || !_config.autoWorldCompanion || !IsOpenWorld(owner))
+            return nullptr;
+
+        if (AssistPairing::Instance().GetChoice(owner->GetGUID()).disabled)
+            return nullptr;
+
+        AssistSquad* squad = GetOrCreateSquad(owner);
+        squad->CleanupInvalidMembers(owner);
+        if (squad->GetMemberCount() > 0)
+            return nullptr;
+
+        squad->SetMode(AssistMode::Slave);
+        return squad->AddBot(owner, AssistPairing::Instance().ResolveCompanion(owner));
+    }
+
+    void AssistManager::Update(uint32 diff)
+    {
+        if (_updateTimer > diff)
+        {
+            _updateTimer -= diff;
+            return;
+        }
+        _updateTimer = std::max<uint32>(250, _config.stateUpdateMs);
+
+        for (auto itr = _squads.begin(); itr != _squads.end(); )
+        {
+            Player* owner = ObjectAccessor::FindConnectedPlayer(itr->first);
+            if (!owner)
+            {
+                itr = _squads.erase(itr);
+                continue;
+            }
+
+            if (owner->IsInWorld())
+            {
+                // Spec changed while on an automatic open-world companion -> re-pair
+                uint32 specId = AsUnderlyingType(owner->GetPrimarySpecialization());
+                auto [specItr, inserted] = _lastOwnerSpec.try_emplace(owner->GetGUID(), specId);
+                if (!inserted && specItr->second != specId)
+                {
+                    specItr->second = specId;
+                    AssistSquad* squad = itr->second.get();
+                    if (IsOpenWorld(owner) && squad->GetMemberCount() == 1 && !AssistPairing::Instance().GetChoice(owner->GetGUID()).spec)
+                    {
+                        AssistSpec wanted = AssistPairing::Instance().ResolveDefault(owner);
+                        if (squad->GetMembers().front().spec != wanted)
+                            squad->ReplaceAll(owner, wanted);
+                    }
+                }
+
+                itr->second->UpdateClientState(owner, IsUiSubscriber(owner->GetGUID()));
+            }
+            ++itr;
+        }
+    }
+
+    void AssistManager::OnPlayerLogin(Player* player)
+    {
+        if (!player)
+            return;
+        AssistPairing::Instance().LoadPlayer(player);
+        EnsureWorldCompanion(player);
+    }
+
     void AssistManager::OnPlayerLogout(Player* player)
     {
-        if (player)
-            RemoveSquad(player->GetGUID());
+        if (!player)
+            return;
+        RemoveSquad(player->GetGUID());
+        _uiSubscribers.erase(player->GetGUID());
+        _lastOwnerSpec.erase(player->GetGUID());
+        AssistPairing::Instance().ForgetPlayer(player->GetGUID());
     }
 
     void AssistManager::OnPlayerMapChanged(Player* player)
     {
         if (!player)
             return;
-        if (AssistSquad* squad = GetSquad(player->GetGUID()))
+
+        AssistSquad* squad = GetSquad(player->GetGUID());
+        if (squad && squad->GetMemberCount() > 0)
+        {
+            // Coming back to the open world from a dungeon/raid: shrink back to the single companion
+            if (IsOpenWorld(player) && squad->GetMemberCount() > _config.maxWorldBots)
+            {
+                squad->DismissAll();
+                EnsureWorldCompanion(player);
+                return;
+            }
             squad->RelocateToOwner(player);
+            return;
+        }
+
+        EnsureWorldCompanion(player);
     }
 
     void AssistManager::OnPlayerLevelChanged(Player* player)

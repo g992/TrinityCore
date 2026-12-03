@@ -8,7 +8,15 @@
 #include "CombatManager.h"
 #include "Creature.h"
 #include "GameTime.h"
+#include "ChatPackets.h"
+#include "DB2Structure.h"
 #include "Group.h"
+#include "GroupMgr.h"
+#include "LFG.h"
+#include "Loot.h"
+#include "PartyPackets.h"
+#include "PhasingHandler.h"
+#include "StringFormat.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
@@ -28,6 +36,8 @@ namespace NorthgateAssist
     AssistSquad::~AssistSquad()
     {
         DismissAll();
+        if (Player* owner = ObjectAccessor::FindConnectedPlayer(_ownerGuid))
+            ClearVirtualParty(owner);
     }
 
     void AssistSquad::SetMode(AssistMode mode)
@@ -83,14 +93,14 @@ namespace NorthgateAssist
         member.formationSlot = static_cast<uint8>(_members.size());
         _members.push_back(member);
 
-        RebalanceRoles();
-
         if (auto* botAI = dynamic_cast<AssistBotAI*>(summon->AI()))
         {
             botAI->BindToSquad(_ownerGuid, spec, member.formationSlot);
             botAI->SyncWithOwner(owner);
         }
 
+        RebalanceRoles();
+        _partyDirty = true;
         return summon;
     }
 
@@ -108,6 +118,13 @@ namespace NorthgateAssist
         _members.clear();
         _incomingHeals.clear();
         _forcedTargetGuid.Clear();
+        _partyDirty = true;
+    }
+
+    void AssistSquad::ReplaceAll(Player* owner, AssistSpec spec)
+    {
+        DismissAll();
+        AddBot(owner, spec);
     }
 
     bool AssistSquad::DismissBot(ObjectGuid botGuid)
@@ -126,6 +143,7 @@ namespace NorthgateAssist
 
         _members.erase(itr);
         RebalanceRoles();
+        _partyDirty = true;
         return true;
     }
 
@@ -144,7 +162,10 @@ namespace NorthgateAssist
             _members.end());
 
         if (_members.size() != oldSize)
+        {
             RebalanceRoles();
+            _partyDirty = true;
+        }
     }
 
     void AssistSquad::SyncAllWithOwner(Player* owner)
@@ -238,6 +259,11 @@ namespace NorthgateAssist
             m.formationSlot = i;
             m.isMainTank = false;
             m.isTankHealer = false;
+
+            if (Player* owner = ObjectAccessor::FindPlayer(_ownerGuid))
+                if (Creature* bot = ObjectAccessor::GetCreature(*owner, m.guid))
+                    if (auto* botAI = dynamic_cast<AssistBotAI*>(bot->AI()))
+                        botAI->SetFormationSlot(i);
 
             if (m.role == AssistRole::Tank && !assignedMainTank)
             {
@@ -468,5 +494,215 @@ namespace NorthgateAssist
             else
                 ++itr;
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Client presentation
+    // ------------------------------------------------------------------
+
+    namespace
+    {
+        constexpr char const* ADDON_PREFIX = "NGAssist";
+
+        uint8 RoleToLfgRole(AssistRole role)
+        {
+            switch (role)
+            {
+                case AssistRole::Tank:   return lfg::PLAYER_ROLE_TANK;
+                case AssistRole::Healer: return lfg::PLAYER_ROLE_HEALER;
+                default:                 return lfg::PLAYER_ROLE_DAMAGE;
+            }
+        }
+
+        uint8 OwnerLfgRole(Player const* owner)
+        {
+            if (ChrSpecializationEntry const* spec = owner->GetPrimarySpecializationEntry())
+            {
+                switch (spec->GetRole())
+                {
+                    case ChrSpecializationRole::Tank:   return lfg::PLAYER_ROLE_TANK;
+                    case ChrSpecializationRole::Healer: return lfg::PLAYER_ROLE_HEALER;
+                    default: break;
+                }
+            }
+            return lfg::PLAYER_ROLE_DAMAGE;
+        }
+
+        char RoleChar(AssistRole role)
+        {
+            switch (role)
+            {
+                case AssistRole::Tank:   return 'T';
+                case AssistRole::Healer: return 'H';
+                case AssistRole::MeleeDps: return 'M';
+                default:                 return 'R';
+            }
+        }
+    }
+
+    void SendAssistAddonMessage(Player* player, std::string_view message)
+    {
+        if (!player || !player->GetSession())
+            return;
+
+        WorldPackets::Chat::Chat chat;
+        chat.Initialize(CHAT_MSG_WHISPER, LANG_ADDON, player, player, message, 0, "", LOCALE_enUS, ADDON_PREFIX);
+        player->SendDirectMessage(chat.Write());
+    }
+
+    void AssistSquad::UpdateClientState(Player* owner, bool pushAddonState)
+    {
+        if (!owner || !owner->IsInWorld())
+            return;
+
+        CleanupInvalidMembers(owner);
+
+        AssistConfig const& cfg = AssistManager::Instance().GetConfig();
+        bool wantVirtualParty = cfg.virtualParty && !_members.empty() && !owner->GetGroup();
+
+        if (wantVirtualParty)
+        {
+            // A real group's update (or its destruction) overrides ours on the client: resend when needed
+            if (_partyDirty || !_virtualPartyActive)
+                SendVirtualParty(owner);
+            SendVirtualMemberStates(owner);
+        }
+        else if (_virtualPartyActive)
+        {
+            if (owner->GetGroup())
+                _virtualPartyActive = false; // real group already replaced our roster on the client
+            else
+                ClearVirtualParty(owner);
+        }
+
+        _partyDirty = false;
+
+        if (pushAddonState)
+            SendAddonState(owner);
+    }
+
+    void AssistSquad::SendVirtualParty(Player* owner)
+    {
+        if (_virtualPartyGuid.IsEmpty())
+            _virtualPartyGuid = ObjectGuid::Create<HighGuid::Party>(sGroupMgr->GenerateGroupId());
+
+        bool isRaid = _members.size() + 1 > MAX_GROUP_SIZE;
+
+        WorldPackets::Party::PartyUpdate partyUpdate;
+        partyUpdate.PartyFlags = isRaid ? GROUP_FLAG_RAID : GROUP_FLAG_NONE;
+        partyUpdate.PartyIndex = GROUP_CATEGORY_HOME;
+        partyUpdate.PartyType = GROUP_TYPE_NORMAL;
+        partyUpdate.PartyGUID = _virtualPartyGuid;
+        partyUpdate.LeaderGUID = owner->GetGUID();
+        partyUpdate.LeaderFactionGroup = Player::GetFactionGroupForRace(owner->GetRace());
+        partyUpdate.SequenceNum = owner->NextGroupUpdateSequenceNumber(GROUP_CATEGORY_HOME);
+        partyUpdate.MyIndex = 0;
+
+        WorldPackets::Party::PartyPlayerInfo& self = partyUpdate.PlayerList.emplace_back();
+        self.GUID = owner->GetGUID();
+        self.Name = owner->GetName();
+        self.Class = owner->GetClass();
+        self.FactionGroup = partyUpdate.LeaderFactionGroup;
+        self.Connected = true;
+        self.Subgroup = 0;
+        self.RolesAssigned = OwnerLfgRole(owner);
+
+        uint8 index = 1;
+        for (AssistMember const& member : _members)
+        {
+            Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
+            if (!bot)
+                continue;
+
+            AssistSpecProfile const& profile = GetSpecProfile(member.spec);
+            WorldPackets::Party::PartyPlayerInfo& info = partyUpdate.PlayerList.emplace_back();
+            info.GUID = bot->GetGUID();
+            info.Name = bot->GetName();
+            info.Class = profile.unitClass;
+            info.FactionGroup = partyUpdate.LeaderFactionGroup;
+            info.Connected = true;
+            info.Subgroup = isRaid ? static_cast<uint8>(index / MAX_GROUP_SIZE) : 0;
+            info.RolesAssigned = RoleToLfgRole(member.role);
+            ++index;
+        }
+
+        partyUpdate.LootSettings.emplace();
+        partyUpdate.LootSettings->Method = FREE_FOR_ALL;
+        partyUpdate.LootSettings->Threshold = ITEM_QUALITY_UNCOMMON;
+
+        partyUpdate.DifficultySettings.emplace();
+        partyUpdate.DifficultySettings->DungeonDifficultyID = owner->GetDungeonDifficultyID();
+        partyUpdate.DifficultySettings->RaidDifficultyID = owner->GetRaidDifficultyID();
+        partyUpdate.DifficultySettings->LegacyRaidDifficultyID = owner->GetLegacyRaidDifficultyID();
+
+        owner->SendDirectMessage(partyUpdate.Write());
+        _virtualPartyActive = true;
+    }
+
+    void AssistSquad::SendVirtualMemberStates(Player* owner)
+    {
+        for (AssistMember const& member : _members)
+        {
+            Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
+            if (!bot)
+                continue;
+
+            WorldPackets::Party::PartyMemberFullState state;
+            state.MemberGuid = bot->GetGUID();
+            state.MemberStats.Status = MEMBER_STATUS_ONLINE | (bot->IsAlive() ? 0 : MEMBER_STATUS_DEAD);
+            state.MemberStats.Level = bot->GetLevel();
+            state.MemberStats.CurrentHealth = static_cast<int32>(bot->GetHealth());
+            state.MemberStats.MaxHealth = static_cast<int32>(bot->GetMaxHealth());
+            state.MemberStats.PowerType = bot->GetPowerType();
+            state.MemberStats.CurrentPower = static_cast<uint16>(std::min<int32>(bot->GetPower(bot->GetPowerType()), 0xFFFF));
+            state.MemberStats.MaxPower = static_cast<uint16>(std::min<int32>(bot->GetMaxPower(bot->GetPowerType()), 0xFFFF));
+            state.MemberStats.ZoneID = static_cast<uint16>(bot->GetZoneId());
+            state.MemberStats.PositionX = static_cast<int16>(bot->GetPositionX());
+            state.MemberStats.PositionY = static_cast<int16>(bot->GetPositionY());
+            state.MemberStats.PositionZ = static_cast<int16>(bot->GetPositionZ());
+            PhasingHandler::FillPartyMemberPhase(&state.MemberStats.Phases, bot->GetPhaseShift());
+            owner->SendDirectMessage(state.Write());
+        }
+    }
+
+    void AssistSquad::ClearVirtualParty(Player* owner)
+    {
+        if (!owner || !_virtualPartyActive || owner->GetGroup())
+        {
+            _virtualPartyActive = false;
+            return;
+        }
+
+        WorldPackets::Party::PartyUpdate partyUpdate;
+        partyUpdate.PartyFlags = GROUP_FLAG_DESTROYED;
+        partyUpdate.PartyIndex = GROUP_CATEGORY_HOME;
+        partyUpdate.PartyType = GROUP_TYPE_NONE;
+        partyUpdate.PartyGUID = _virtualPartyGuid;
+        partyUpdate.MyIndex = -1;
+        partyUpdate.SequenceNum = owner->NextGroupUpdateSequenceNumber(GROUP_CATEGORY_HOME);
+        owner->SendDirectMessage(partyUpdate.Write());
+
+        _virtualPartyActive = false;
+    }
+
+    void AssistSquad::SendAddonState(Player* owner)
+    {
+        // S <mode> <stay> <count>
+        SendAssistAddonMessage(owner, Trinity::StringFormat("S\t{}\t{}\t{}", static_cast<uint32>(_mode), _stayInPlace ? 1 : 0, _members.size()));
+
+        uint32 idx = 0;
+        for (AssistMember const& member : _members)
+        {
+            Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
+            if (!bot)
+                continue;
+
+            // M <idx> <spec> <role> <hp%> <alive> <mainTank> <name>
+            SendAssistAddonMessage(owner, Trinity::StringFormat("M\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                ++idx, GetSpecProfile(member.spec).shortName, RoleChar(member.role),
+                static_cast<uint32>(bot->GetHealthPct() + 0.5f), bot->IsAlive() ? 1 : 0, member.isMainTank ? 1 : 0, bot->GetName()));
+        }
+
+        SendAssistAddonMessage(owner, "E");
     }
 }

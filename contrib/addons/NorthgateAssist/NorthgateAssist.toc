@@ -1,0 +1,8 @@
+## Interface: 120105
+## Title: Northgate Assist
+## Notes: Панель управления спутниками-ассистентами Northgate (.assist)
+## Author: Northgate
+## Version: 1.0.0
+## SavedVariables: NorthgateAssistDB
+
+NorthgateAssist.lua

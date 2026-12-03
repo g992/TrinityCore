@@ -4,6 +4,7 @@
 
 #include "AssistBotAI.h"
 #include "AssistManager.h"
+#include "AssistPairing.h"
 #include "AssistSquad.h"
 #include "AssistTypes.h"
 #include "Chat.h"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include "StringFormat.h"
 
 using namespace Trinity::ChatCommands;
 using namespace NorthgateAssist;
@@ -31,12 +33,22 @@ namespace
         {
             AssistManager::Instance().LoadConfig();
         }
+
+        void OnUpdate(uint32 diff) override
+        {
+            AssistManager::Instance().Update(diff);
+        }
     };
 
     class northgate_assist_playerscript : public PlayerScript
     {
     public:
         northgate_assist_playerscript() : PlayerScript("northgate_assist_playerscript") { }
+
+        void OnLogin(Player* player, bool /*firstLogin*/) override
+        {
+            AssistManager::Instance().OnPlayerLogin(player);
+        }
 
         void OnLogout(Player* player) override
         {
@@ -88,6 +100,11 @@ namespace
                 { "follow",  HandleAssistFollow,  rbac::RBAC_PERM_COMMAND_HELP, Console::No },
                 { "stay",    HandleAssistStay,    rbac::RBAC_PERM_COMMAND_HELP, Console::No },
                 { "status",  HandleAssistStatus,  rbac::RBAC_PERM_COMMAND_HELP, Console::No },
+                { "swap",    HandleAssistSwap,    rbac::RBAC_PERM_COMMAND_HELP, Console::No },
+                { "auto",    HandleAssistAuto,    rbac::RBAC_PERM_COMMAND_HELP, Console::No },
+                { "specs",   HandleAssistSpecs,   rbac::RBAC_PERM_COMMAND_HELP, Console::No },
+                { "ui",      HandleAssistUi,      rbac::RBAC_PERM_COMMAND_HELP, Console::No },
+                { "reload",  HandleAssistReload,  rbac::RBAC_PERM_COMMAND_RELOAD, Console::Yes },
             };
 
             static ChatCommandTable commandTable =
@@ -113,15 +130,16 @@ namespace
             std::optional<AssistSpec> spec = ParseSpecOrRole(specToken);
             if (!spec)
             {
-                handler->SendSysMessage("Использование: .assist add <tank|heal|melee|ranged|prot|holy|fury|frost|bm>");
+                handler->SendSysMessage("Использование: .assist add <спек>. Список: .assist specs");
                 return true;
             }
 
             AssistSquad* squad = AssistManager::Instance().GetOrCreateSquad(player);
+            AssistPairing::Instance().SetDisabled(player, false);
             Creature* bot = squad->AddBot(player, *spec);
             if (!bot)
             {
-                handler->SendSysMessage("Не удалось призвать ассистента (достигнут лимит отряда или отсутствует creature_template 950000-950004 в БД).");
+                handler->SendSysMessage("Не удалось призвать ассистента: достигнут лимит отряда (в открытом мире 1 спутник, используйте .assist swap) или нет creature_template 950000-950007 в БД.");
                 return true;
             }
 
@@ -139,7 +157,7 @@ namespace
             uint32 count = AssistManager::Instance().SpawnDungeonParty(player);
             if (count == 0)
             {
-                handler->SendSysMessage("Не удалось собрать группу ассистентов. Проверьте наличие шаблонов 950000-950004 в таблице creature_template.");
+                handler->SendSysMessage("Не удалось собрать группу ассистентов. Проверьте наличие шаблонов 950000-950007 в таблице creature_template.");
                 return true;
             }
 
@@ -164,7 +182,7 @@ namespace
             uint32 count = AssistManager::Instance().SpawnRaidTeam(player, size);
             if (count == 0)
             {
-                handler->SendSysMessage("Не удалось собрать рейд ассистентов. Проверьте наличие шаблонов 950000-950004 в БД.");
+                handler->SendSysMessage("Не удалось собрать рейд ассистентов. Проверьте наличие шаблонов 950000-950007 в БД.");
                 return true;
             }
 
@@ -195,7 +213,9 @@ namespace
             }
 
             squad->DismissAll();
-            handler->SendSysMessage("Все ассистенты распущены.");
+            if (AssistManager::Instance().IsOpenWorld(player))
+                AssistPairing::Instance().SetDisabled(player, true);
+            handler->SendSysMessage("Все ассистенты распущены. Вернуть спутника: .assist auto или .assist swap <спек>.");
             return true;
         }
 
@@ -329,6 +349,97 @@ namespace
                     hpPct,
                     alive ? "" : " (Мёртв)");
             }
+            return true;
+        }
+
+        // .assist swap <spec|auto> - pick any companion spec for the open world (persisted per character)
+        static bool HandleAssistSwap(ChatHandler* handler, std::string_view specToken)
+        {
+            Player* player = handler->GetPlayer();
+            if (!player)
+                return false;
+
+            std::string lower(specToken);
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+            std::optional<AssistSpec> spec;
+            if (lower != "auto" && lower != "default")
+            {
+                spec = ParseSpecOrRole(specToken);
+                if (!spec)
+                {
+                    handler->SendSysMessage("Использование: .assist swap <спек|auto>. Список спеков: .assist specs");
+                    return true;
+                }
+            }
+
+            AssistPairing::Instance().SetChoice(player, spec);
+            AssistSpec finalSpec = AssistPairing::Instance().ResolveCompanion(player);
+
+            AssistSquad* squad = AssistManager::Instance().GetOrCreateSquad(player);
+            if (AssistManager::Instance().IsOpenWorld(player))
+            {
+                squad->SetMode(AssistMode::Slave);
+                squad->ReplaceAll(player, finalSpec);
+            }
+
+            handler->PSendSysMessage("Спутник: {}{}.", SpecToString(finalSpec), spec ? "" : " (автоподбор под ваш спек)");
+            if (!AssistManager::Instance().IsOpenWorld(player))
+                handler->SendSysMessage("Выбор сохранён и применится в открытом мире. В подземелье/рейде используйте .assist add / .assist party.");
+            return true;
+        }
+
+        // .assist auto - back to the automatic pairing and re-enable the companion
+        static bool HandleAssistAuto(ChatHandler* handler)
+        {
+            return HandleAssistSwap(handler, "auto");
+        }
+
+        static bool HandleAssistSpecs(ChatHandler* handler)
+        {
+            Player* player = handler->GetPlayer();
+            handler->SendSysMessage("Доступные спутники (.assist swap <код>):");
+            for (AssistSpecProfile const& profile : GetAllSpecProfiles())
+                handler->PSendSysMessage(" - {} : {}", profile.shortName, profile.displayName);
+
+            if (player)
+            {
+                CompanionChoice choice = AssistPairing::Instance().GetChoice(player->GetGUID());
+                handler->PSendSysMessage("По умолчанию для вашего спека: {}. Текущий выбор: {}{}.",
+                    SpecToString(AssistPairing::Instance().ResolveDefault(player)),
+                    choice.spec ? SpecToString(*choice.spec) : "авто",
+                    choice.disabled ? " (спутник выключен)" : "");
+            }
+            return true;
+        }
+
+        // .assist ui - called by the NorthgateAssist addon on load: subscribe to state pushes and send the spec catalog
+        static bool HandleAssistUi(ChatHandler* handler)
+        {
+            Player* player = handler->GetPlayer();
+            if (!player)
+                return false;
+
+            AssistManager::Instance().SubscribeUi(player->GetGUID());
+
+            for (AssistSpecProfile const& profile : GetAllSpecProfiles())
+                SendAssistAddonMessage(player, Trinity::StringFormat("L\t{}\t{}\t{}", profile.shortName, RoleToString(profile.role), profile.displayName));
+
+            CompanionChoice choice = AssistPairing::Instance().GetChoice(player->GetGUID());
+            SendAssistAddonMessage(player, Trinity::StringFormat("C\t{}\t{}\t{}",
+                choice.spec ? GetSpecProfile(*choice.spec).shortName : "auto",
+                GetSpecProfile(AssistPairing::Instance().ResolveDefault(player)).shortName,
+                choice.disabled ? 1 : 0));
+
+            if (AssistSquad* squad = AssistManager::Instance().GetSquad(player->GetGUID()))
+                squad->MarkDirty();
+            return true;
+        }
+
+        static bool HandleAssistReload(ChatHandler* handler)
+        {
+            AssistManager::Instance().LoadConfig();
+            handler->SendSysMessage("NorthgateAssist: конфиг и таблица northgate_assist_pairing перезагружены.");
             return true;
         }
     };

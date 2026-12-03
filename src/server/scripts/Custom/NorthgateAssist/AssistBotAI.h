@@ -11,6 +11,7 @@
 #include <unordered_map>
 
 class Player;
+class SpellInfo;
 class Unit;
 
 namespace NorthgateAssist
@@ -29,14 +30,18 @@ namespace NorthgateAssist
         AssistSpec GetSpec() const { return _spec; }
         AssistSpecProfile const& GetProfile() const { return GetSpecProfile(_spec); }
         uint8 GetFormationSlot() const { return _formationSlot; }
+        void SetFormationSlot(uint8 slot) { _formationSlot = slot; }
         ObjectGuid GetOwnerGuid() const { return _ownerGuid; }
 
         bool IsOnGcd() const { return _gcdTimer > 0; }
         bool IsSpellReady(uint32 spellId) const;
+        bool IsStealthed() const { return _stealthed; }
         AssistSpellDef const* FindReadySpell(AssistSpellKind kind, float targetHpPct = 100.0f, uint32 enemyCount = 1) const;
 
         bool CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad = nullptr);
-        uint32 ComputeBasePower() const { return _basePower; }
+
+        // Threat helper for tanks: roughly what one GCD of damage is worth
+        uint32 ComputeBasePower() const { return static_cast<uint32>(_abilityDamage); }
 
         // ScriptedAI overrides
         void Reset() override;
@@ -45,7 +50,16 @@ namespace NorthgateAssist
 
     private:
         void TickCooldowns(uint32 diff);
-        uint32 EstimateHealAmount(AssistSpellDef const& def) const;
+        bool UpdateStealth(Player* owner, bool ownerEngaged);
+        void EnterStealth();
+        void LeaveStealth();
+
+        void PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee);
+        uint32 DealScaledDamage(Unit* target, uint32 amount, SpellInfo const* spellInfo);
+        void DealScaledHeal(Unit* target, uint32 amount, SpellInfo const* spellInfo, AssistSquad* squad);
+        void ApplyAtonement(uint32 damageDone, AssistSquad* squad);
+
+        uint32 EstimateHealAmount(AssistSpellDef const& def, Unit const* target) const;
         uint32 EstimateDamageAmount(AssistSpellDef const& def) const;
 
         ObjectGuid _ownerGuid;
@@ -56,7 +70,9 @@ namespace NorthgateAssist
         uint32 _gcdTimer = 0;
         uint32 _moveTimer = 0;
         uint32 _avoidTimer = 0;
-        uint32 _basePower = 100;
+
+        float _abilityDamage = 10.0f;   // damage of a powerMultiplier=1.0 ability
+        bool _stealthed = false;
 
         std::unordered_map<uint32, uint32> _spellCooldowns;
     };

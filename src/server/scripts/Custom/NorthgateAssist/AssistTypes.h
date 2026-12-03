@@ -38,7 +38,12 @@ namespace NorthgateAssist
         PriestHoly         = 1,
         WarriorFury        = 2,
         MageFrost          = 3,
-        HunterBeastMastery = 4
+        HunterBeastMastery = 4,
+        PriestDiscipline   = 5, // Heals through damage (Atonement)
+        RogueSubtlety      = 6, // Stealth companion
+        DruidFeral         = 7, // Stealth companion (cat form)
+
+        Count
     };
 
     enum class AssistSpellKind : uint8
@@ -66,7 +71,8 @@ namespace NorthgateAssist
         float maxRange        = 5.0f;
         float hpThresholdPct  = 100.0f; // Used for heals / defensives
         uint8 minTargets      = 1;      // Used for AoE
-        float powerMultiplier = 1.0f;   // Fallback scaling multiplier if direct spell effect is low
+        float powerMultiplier = 1.0f;   // Relative strength of the ability (1.0 = average GCD ability)
+        bool opener           = false;  // Only usable while the bot is stealthed (Ambush, Ravage, ...)
     };
 
     struct AssistSpecProfile
@@ -78,6 +84,9 @@ namespace NorthgateAssist
         char const* displayName;
         float preferredRange;
         float healthMultiplier;
+        uint8 unitClass;            // Classes enum, shown in party frames
+        uint32 stealthSpell;        // Own stealth aura (0 = use generic companion stealth)
+        float atonementPct;         // Share of damage dealt that heals the most injured ally (Discipline)
         std::vector<AssistSpellDef> spells;
     };
 
@@ -87,7 +96,11 @@ namespace NorthgateAssist
         float damageScale        = 0.85f;
         float healScale          = 0.95f;
         float healthScale        = 1.00f;
-        uint32 maxWorldBots      = 4;
+        uint32 maxWorldBots      = 1;
+        bool autoWorldCompanion  = true;  // Give every player one role-matched companion in the open world
+        bool virtualParty        = true;  // Show bots in the owner's party frames while the owner is not in a real group
+        float soloKillSeconds    = 22.0f; // Time a single DPS bot needs to kill a normal mob of owner's level alone
+        uint32 stateUpdateMs     = 1000;  // Addon state push interval
         uint32 maxDungeonBots    = 4;
         uint32 maxRaidBots       = 19;
         uint32 reactionMs        = 200;
@@ -95,6 +108,7 @@ namespace NorthgateAssist
     };
 
     AssistSpecProfile const& GetSpecProfile(AssistSpec spec);
+    std::vector<AssistSpecProfile> const& GetAllSpecProfiles();
     std::optional<AssistSpec> ParseSpecOrRole(std::string_view token);
     char const* RoleToString(AssistRole role);
     char const* ModeToString(AssistMode mode);

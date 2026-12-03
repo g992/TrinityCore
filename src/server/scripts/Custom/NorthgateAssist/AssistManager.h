@@ -10,6 +10,9 @@
 #include "ObjectGuid.h"
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
+
+class Creature;
 
 class Player;
 
@@ -30,6 +33,15 @@ namespace NorthgateAssist
         uint32 SpawnDungeonParty(Player* owner);
         uint32 SpawnRaidTeam(Player* owner, uint8 totalSize);
 
+        // Open world: one companion matched to the owner's class/spec (see AssistPairing)
+        Creature* EnsureWorldCompanion(Player* owner);
+        bool IsOpenWorld(Player const* owner) const;
+
+        void Update(uint32 diff);
+        void SubscribeUi(ObjectGuid guid) { _uiSubscribers.insert(guid); }
+        bool IsUiSubscriber(ObjectGuid guid) const { return _uiSubscribers.count(guid) != 0; }
+
+        void OnPlayerLogin(Player* player);
         void OnPlayerLogout(Player* player);
         void OnPlayerMapChanged(Player* player);
         void OnPlayerLevelChanged(Player* player);
@@ -40,6 +52,9 @@ namespace NorthgateAssist
 
         AssistConfig _config;
         std::unordered_map<ObjectGuid, std::unique_ptr<AssistSquad>> _squads;
+        std::unordered_set<ObjectGuid> _uiSubscribers;
+        std::unordered_map<ObjectGuid, uint32> _lastOwnerSpec;
+        uint32 _updateTimer = 0;
     };
 }
 
