@@ -1,0 +1,91 @@
+/*
+ * NorthgateAssist - Squad coordination & shared tactical state
+ */
+
+#ifndef NORTHGATE_ASSIST_SQUAD_H
+#define NORTHGATE_ASSIST_SQUAD_H
+
+#include "AssistTypes.h"
+#include "ObjectGuid.h"
+#include <unordered_map>
+#include <vector>
+
+class Creature;
+class Player;
+class Unit;
+
+namespace NorthgateAssist
+{
+    struct AssistMember
+    {
+        ObjectGuid guid;
+        AssistSpec spec      = AssistSpec::WarriorFury;
+        AssistRole role      = AssistRole::MeleeDps;
+        bool isMainTank      = false;
+        bool isTankHealer    = false;
+        uint8 formationSlot  = 0;
+    };
+
+    struct IncomingHealEntry
+    {
+        ObjectGuid casterGuid;
+        uint32 amount    = 0;
+        uint32 expiresAt = 0;
+    };
+
+    class AssistSquad
+    {
+    public:
+        explicit AssistSquad(ObjectGuid ownerGuid);
+        ~AssistSquad();
+
+        ObjectGuid GetOwnerGuid() const { return _ownerGuid; }
+        AssistMode GetMode() const { return _mode; }
+        void SetMode(AssistMode mode);
+
+        bool IsStaying() const { return _stayInPlace; }
+        void SetStaying(bool stay) { _stayInPlace = stay; }
+
+        ObjectGuid GetForcedTarget() const { return _forcedTargetGuid; }
+        void SetForcedTarget(ObjectGuid targetGuid) { _forcedTargetGuid = targetGuid; }
+        void ClearForcedTarget() { _forcedTargetGuid.Clear(); }
+
+        Creature* AddBot(Player* owner, AssistSpec spec);
+        void DismissAll();
+        bool DismissBot(ObjectGuid botGuid);
+        void CleanupInvalidMembers(Player* owner);
+
+        void SyncAllWithOwner(Player* owner);
+        void RelocateToOwner(Player* owner);
+        void RecallToOwner(Player* owner);
+
+        std::vector<AssistMember> const& GetMembers() const { return _members; }
+        size_t GetMemberCount() const { return _members.size(); }
+        AssistMember const* FindMember(ObjectGuid botGuid) const;
+
+        // Shared tactical queries
+        std::vector<Unit*> GetAllies(Player* owner) const;
+        std::vector<Unit*> GetCombatEnemies(Player* owner) const;
+        Unit* GetPriorityTarget(Player* owner, Creature const* requester) const;
+        bool IsOwnerOrSquadInCombat(Player* owner) const;
+        bool IsAlly(ObjectGuid guid, Player* owner) const;
+
+        // Coordinated healing tracker
+        void RegisterIncomingHeal(ObjectGuid targetGuid, ObjectGuid casterGuid, uint32 amount, uint32 durationMs);
+        uint32 GetIncomingHeal(ObjectGuid targetGuid, ObjectGuid excludeCaster = ObjectGuid::Empty) const;
+        void PruneExpiredHeals();
+
+    private:
+        void RebalanceRoles();
+        uint32 GetMaxAllowedBots(Player* owner) const;
+
+        ObjectGuid _ownerGuid;
+        AssistMode _mode = AssistMode::Slave;
+        ObjectGuid _forcedTargetGuid;
+        bool _stayInPlace = false;
+        std::vector<AssistMember> _members;
+        std::unordered_map<ObjectGuid, std::vector<IncomingHealEntry>> _incomingHeals;
+    };
+}
+
+#endif // NORTHGATE_ASSIST_SQUAD_H
