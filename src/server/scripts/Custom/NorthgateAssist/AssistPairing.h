@@ -12,11 +12,20 @@
 #include "ObjectGuid.h"
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 class Player;
 
 namespace NorthgateAssist
 {
+    struct AssistAppearance
+    {
+        uint8 minLevel = 1;
+        uint8 maxLevel = 255;
+        uint32 displayId = 0;
+        uint32 items[3] = { };
+    };
+
     struct CompanionChoice
     {
         std::optional<AssistSpec> spec; // nullopt = automatic (pairing table)
@@ -29,6 +38,10 @@ namespace NorthgateAssist
         static AssistPairing& Instance();
 
         void LoadPairings();
+        void LoadAppearances();
+
+        // Look for the companion at the owner's level (world.northgate_assist_appearance); seed keeps the pick stable per bot
+        std::optional<AssistAppearance> PickAppearance(AssistSpec spec, uint8 level, uint64 seed) const;
 
         // Default companion for the player's current class/spec (spec row -> class row -> role fallback)
         AssistSpec ResolveDefault(Player const* player) const;
@@ -51,6 +64,7 @@ namespace NorthgateAssist
 
         std::unordered_map<uint64, AssistSpec> _pairings;
         std::unordered_map<ObjectGuid, CompanionChoice> _choices;
+        std::unordered_map<uint8, std::vector<AssistAppearance>> _appearances; // by AssistSpec
     };
 }
 

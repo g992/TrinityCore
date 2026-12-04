@@ -36,6 +36,8 @@ local state = {
 
 local echoCounter = 0
 local function SendCommand(cmd)
+    -- The TrinityCore addon channel expects the command without the leading "."
+    cmd = string.gsub(cmd, "^%.", "")
     echoCounter = (echoCounter + 1) % 10000
     local echo = string.format("%04d", echoCounter)
     C_ChatInfo.SendAddonMessage(PREFIX_CMD, "i" .. echo .. cmd, "WHISPER", UnitName("player"))
@@ -223,7 +225,7 @@ btnSwap:SetPoint("BOTTOMLEFT", 10, 12)
 local function Refresh()
     modeText:SetText(string.format("Режим: |cffffffff%s|r%s", MODE_NAMES[state.mode] or "?", state.stay and "  |cffffcc00(стоят)|r" or ""))
 
-    local choiceText = state.choice == "auto" and ("авто → " .. SpecDisplay(state.default or "?")) or SpecDisplay(state.choice)
+    local choiceText = state.choice == "auto" and ("авто: " .. SpecDisplay(state.default or "?")) or SpecDisplay(state.choice)
     if state.disabled then
         choiceText = choiceText .. " |cffff6666(отпущен)|r"
     end
@@ -326,6 +328,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX_STATE)
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX_CMD)
+        if NorthgateAssist_UpdateMinimapButton then NorthgateAssist_UpdateMinimapButton() end
     elseif event == "PLAYER_ENTERING_WORLD" then
         C_Timer.After(2, function() SendCommand(".assist ui") end)
         if NorthgateAssistDB.shown ~= false then
@@ -341,6 +344,67 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
     end
 end)
+
+---------------------------------------------------------------------------
+-- Minimap button (drag it around the minimap edge, left click toggles the panel)
+---------------------------------------------------------------------------
+
+local minimapButton = CreateFrame("Button", "NorthgateAssistMinimapButton", Minimap)
+minimapButton:SetSize(31, 31)
+minimapButton:SetFrameStrata("MEDIUM")
+minimapButton:SetFrameLevel(8)
+minimapButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+minimapButton:RegisterForDrag("LeftButton")
+minimapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+local mmIcon = minimapButton:CreateTexture(nil, "BACKGROUND")
+mmIcon:SetSize(20, 20)
+mmIcon:SetPoint("TOPLEFT", 7, -5)
+mmIcon:SetTexture("Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend")
+
+local mmBorder = minimapButton:CreateTexture(nil, "OVERLAY")
+mmBorder:SetSize(53, 53)
+mmBorder:SetPoint("TOPLEFT")
+mmBorder:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+
+local function UpdateMinimapButtonPosition()
+    local angle = math.rad(NorthgateAssistDB and NorthgateAssistDB.minimapAngle or 215)
+    local radius = (Minimap:GetWidth() / 2) + 5
+    minimapButton:ClearAllPoints()
+    minimapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+end
+
+NorthgateAssist_UpdateMinimapButton = UpdateMinimapButtonPosition
+
+minimapButton:SetScript("OnDragStart", function(self)
+    self:SetScript("OnUpdate", function()
+        local mx, my = Minimap:GetCenter()
+        local scale = Minimap:GetEffectiveScale()
+        local cx, cy = GetCursorPosition()
+        cx, cy = cx / scale, cy / scale
+        NorthgateAssistDB.minimapAngle = math.deg(math.atan2(cy - my, cx - mx))
+        UpdateMinimapButtonPosition()
+    end)
+end)
+minimapButton:SetScript("OnDragStop", function(self)
+    self:SetScript("OnUpdate", nil)
+end)
+minimapButton:SetScript("OnClick", function(_, button)
+    if button == "RightButton" then
+        SendCommand(".assist follow")
+        return
+    end
+    SlashCmdList["NORTHGATEASSIST"]("")
+end)
+minimapButton:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText("Спутники Northgate", 1, 1, 1)
+    GameTooltip:AddLine("ЛКМ: открыть/закрыть панель", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("ПКМ: позвать спутников к себе", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Перетащите, чтобы сдвинуть кнопку", 0.6, 0.6, 0.6)
+    GameTooltip:Show()
+end)
+minimapButton:SetScript("OnLeave", GameTooltip_Hide)
 
 SLASH_NORTHGATEASSIST1 = "/nga"
 SLASH_NORTHGATEASSIST2 = "/спутники"

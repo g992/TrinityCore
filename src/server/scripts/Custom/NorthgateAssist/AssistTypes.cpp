@@ -13,8 +13,10 @@ namespace NorthgateAssist
     {
         std::vector<AssistSpecProfile> const& BuildProfiles()
         {
-            // Columns of a spell row: spellId, kind, cooldownMs, minRange, maxRange, hpThresholdPct, minTargets, powerMultiplier[, opener]
-            // powerMultiplier is relative to an "average GCD ability" (1.0). Real damage/heal numbers come from AssistBotAI scaling.
+            // Spell row: spellId, kind, cooldownMs, minRange, maxRange, hpThresholdPct, minTargets, powerMultiplier[, opener]
+            // Rows of the same kind are tried top to bottom = rotation priority.
+            // powerMultiplier is relative to an "average GCD ability" (1.0); real amounts come from AssistBotAI scaling.
+            using K = AssistSpellKind;
             static std::vector<AssistSpecProfile> const profiles =
             {
                 // 0: Protection Warrior (Tank)
@@ -23,14 +25,23 @@ namespace NorthgateAssist
                     "prot", "Воин Защита (Танк)",
                     3.0f, 1.35f, 1 /*CLASS_WARRIOR*/, 0, 0.0f,
                     {
-                        { 355,    AssistSpellKind::Taunt,        8000,  0.0f, 30.0f, 100.0f, 1, 1.0f }, // Taunt
-                        { 6552,   AssistSpellKind::Interrupt,   15000,  0.0f,  5.0f, 100.0f, 1, 1.0f }, // Pummel
-                        { 871,    AssistSpellKind::Defensive,   90000,  0.0f,  0.0f,  35.0f, 1, 1.0f }, // Shield Wall
-                        { 2565,   AssistSpellKind::Defensive,   16000,  0.0f,  0.0f,  70.0f, 1, 1.0f }, // Shield Block
-                        { 6343,   AssistSpellKind::DamageAoe,    6000,  0.0f,  8.0f, 100.0f, 2, 0.85f }, // Thunder Clap
-                        { 23922,  AssistSpellKind::DamageSingle, 9000,  0.0f,  5.0f, 100.0f, 1, 1.20f }, // Shield Slam
-                        { 6572,   AssistSpellKind::DamageAoe,    5000,  0.0f,  5.0f, 100.0f, 2, 0.90f }, // Revenge
-                        { 20243,  AssistSpellKind::DamageSingle,    0,  0.0f,  5.0f, 100.0f, 1, 0.80f }, // Devastate
+                        { 100,    K::GapCloser,     20000, 8.0f, 25.0f, 100.0f, 1, 1.0f }, // Charge
+                        { 57755,  K::GapCloser,      6000, 8.0f, 30.0f, 100.0f, 1, 0.6f }, // Heroic Throw
+                        { 355,    K::Taunt,          8000, 0.0f, 30.0f, 100.0f, 1, 1.0f }, // Taunt
+                        { 6552,   K::Interrupt,     15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Pummel
+                        { 12975,  K::Defensive,    180000, 0.0f,  0.0f,  30.0f, 1, 1.0f }, // Last Stand
+                        { 871,    K::Defensive,    180000, 0.0f,  0.0f,  40.0f, 1, 1.0f }, // Shield Wall
+                        { 190456, K::Defensive,     12000, 0.0f,  0.0f,  80.0f, 1, 1.0f }, // Ignore Pain
+                        { 2565,   K::Defensive,     16000, 0.0f,  0.0f,  95.0f, 1, 1.0f }, // Shield Block
+                        { 107574, K::Cooldown,      90000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Avatar
+                        { 1160,   K::Cooldown,      45000, 0.0f,  8.0f, 100.0f, 2, 1.0f }, // Demoralizing Shout (2+ enemies)
+                        { 6343,   K::DamageAoe,      6000, 0.0f,  8.0f, 100.0f, 2, 0.85f }, // Thunder Clap
+                        { 6572,   K::DamageAoe,      3000, 0.0f,  5.0f, 100.0f, 2, 0.90f }, // Revenge
+                        { 23922,  K::DamageSingle,   9000, 0.0f,  5.0f, 100.0f, 1, 1.30f }, // Shield Slam
+                        { 163201, K::DamageSingle,   6000, 0.0f,  5.0f,  20.0f, 1, 1.40f }, // Execute
+                        { 6343,   K::DamageSingle,   6000, 0.0f,  8.0f, 100.0f, 1, 0.85f }, // Thunder Clap (single target too)
+                        { 6572,   K::DamageSingle,   3000, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Revenge
+                        { 20243,  K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 0.75f }, // Devastate (filler)
                     }
                 },
                 // 1: Holy Priest (Healer)
@@ -39,17 +50,18 @@ namespace NorthgateAssist
                     "holy", "Жрец Свет (Хил)",
                     25.0f, 0.85f, 5 /*CLASS_PRIEST*/, 0, 0.0f,
                     {
-                        { 2050,   AssistSpellKind::HealEmergency, 60000, 0.0f, 40.0f, 40.0f, 1, 2.20f }, // Holy Word: Serenity
-                        { 527,    AssistSpellKind::Dispel,         8000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Purify
-                        { 34861,  AssistSpellKind::HealAoe,       60000, 0.0f, 40.0f, 75.0f, 3, 1.35f }, // Holy Word: Sanctify
-                        { 596,    AssistSpellKind::HealAoe,        6000, 0.0f, 40.0f, 80.0f, 3, 0.90f }, // Prayer of Healing
-                        { 139,    AssistSpellKind::HealHot,        6000, 0.0f, 40.0f, 95.0f, 1, 0.60f }, // Renew
-                        { 2061,   AssistSpellKind::HealDirect,     1500, 0.0f, 40.0f, 70.0f, 1, 1.20f }, // Flash Heal
-                        { 2060,   AssistSpellKind::HealDirect,     2500, 0.0f, 40.0f, 88.0f, 1, 1.00f }, // Heal
-                        { 2006,   AssistSpellKind::Resurrect,     10000, 0.0f, 40.0f,  0.0f, 1, 1.0f }, // Resurrection
-                        { 21562,  AssistSpellKind::Buff,          60000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Power Word: Fortitude
-                        { 14914,  AssistSpellKind::DamageSingle,  10000, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Holy Fire
-                        { 585,    AssistSpellKind::DamageSingle,      0, 0.0f, 30.0f, 100.0f, 1, 0.80f }, // Smite
+                        { 2050,   K::HealEmergency, 60000, 0.0f, 40.0f, 40.0f, 1, 2.20f }, // Holy Word: Serenity
+                        { 19236,  K::Defensive,     90000, 0.0f,  0.0f, 35.0f, 1, 1.0f }, // Desperate Prayer
+                        { 527,    K::Dispel,         8000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Purify
+                        { 34861,  K::HealAoe,       60000, 0.0f, 40.0f, 75.0f, 3, 1.35f }, // Holy Word: Sanctify
+                        { 596,    K::HealAoe,        6000, 0.0f, 40.0f, 80.0f, 3, 0.90f }, // Prayer of Healing
+                        { 139,    K::HealHot,        6000, 0.0f, 40.0f, 95.0f, 1, 0.60f }, // Renew
+                        { 2061,   K::HealDirect,     1500, 0.0f, 40.0f, 70.0f, 1, 1.20f }, // Flash Heal
+                        { 2060,   K::HealDirect,     2500, 0.0f, 40.0f, 88.0f, 1, 1.00f }, // Heal
+                        { 2006,   K::Resurrect,     10000, 0.0f, 40.0f,  0.0f, 1, 1.0f }, // Resurrection
+                        { 21562,  K::Buff,          60000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Power Word: Fortitude
+                        { 14914,  K::DamageSingle,  10000, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Holy Fire
+                        { 585,    K::DamageSingle,      0, 0.0f, 30.0f, 100.0f, 1, 0.80f }, // Smite
                     }
                 },
                 // 2: Fury Warrior (Melee DPS)
@@ -58,13 +70,15 @@ namespace NorthgateAssist
                     "fury", "Воин Неистовство (Мили-ДД)",
                     3.5f, 0.95f, 1 /*CLASS_WARRIOR*/, 0, 0.0f,
                     {
-                        { 6552,   AssistSpellKind::Interrupt,    15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Pummel
-                        { 184364, AssistSpellKind::Defensive,   120000, 0.0f,  0.0f,  40.0f, 1, 1.0f }, // Enraged Regeneration
-                        { 190411, AssistSpellKind::DamageAoe,     4500, 0.0f,  8.0f, 100.0f, 3, 0.90f }, // Whirlwind
-                        { 184367, AssistSpellKind::DamageSingle,  9000, 0.0f,  5.0f, 100.0f, 1, 1.40f }, // Rampage
-                        { 23881,  AssistSpellKind::DamageSingle,  4500, 0.0f,  5.0f, 100.0f, 1, 1.10f }, // Bloodthirst
-                        { 5308,   AssistSpellKind::DamageSingle,  6000, 0.0f,  5.0f,  20.0f, 1, 1.50f }, // Execute
-                        { 85288,  AssistSpellKind::DamageSingle,     0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Raging Blow
+                        { 100,    K::GapCloser,     20000, 8.0f, 25.0f, 100.0f, 1, 1.0f }, // Charge
+                        { 6552,   K::Interrupt,     15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Pummel
+                        { 184364, K::Defensive,    120000, 0.0f,  0.0f,  40.0f, 1, 1.0f }, // Enraged Regeneration
+                        { 1719,   K::Cooldown,      90000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Recklessness
+                        { 190411, K::DamageAoe,      4500, 0.0f,  8.0f, 100.0f, 2, 0.90f }, // Whirlwind
+                        { 184367, K::DamageSingle,   9000, 0.0f,  5.0f, 100.0f, 1, 1.40f }, // Rampage
+                        { 5308,   K::DamageSingle,   6000, 0.0f,  5.0f,  20.0f, 1, 1.50f }, // Execute
+                        { 23881,  K::DamageSingle,   4500, 0.0f,  5.0f, 100.0f, 1, 1.10f }, // Bloodthirst
+                        { 85288,  K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Raging Blow
                     }
                 },
                 // 3: Frost Mage (Ranged DPS)
@@ -73,14 +87,16 @@ namespace NorthgateAssist
                     "frost", "Маг Лёд (РДД)",
                     26.0f, 0.80f, 8 /*CLASS_MAGE*/, 0, 0.0f,
                     {
-                        { 2139,   AssistSpellKind::Interrupt,    24000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Counterspell
-                        { 11426,  AssistSpellKind::Defensive,    25000, 0.0f,  0.0f,  60.0f, 1, 1.0f }, // Ice Barrier
-                        { 190356, AssistSpellKind::DamageAoe,     8000, 0.0f, 35.0f, 100.0f, 3, 1.00f }, // Blizzard
-                        { 84714,  AssistSpellKind::DamageAoe,    60000, 0.0f, 35.0f, 100.0f, 2, 1.30f }, // Frozen Orb
-                        { 44614,  AssistSpellKind::DamageSingle, 20000, 0.0f, 40.0f, 100.0f, 1, 1.35f }, // Flurry
-                        { 30455,  AssistSpellKind::DamageSingle,  6000, 0.0f, 40.0f, 100.0f, 1, 1.05f }, // Ice Lance
-                        { 116,    AssistSpellKind::DamageSingle,     0, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Frostbolt
-                        { 1459,   AssistSpellKind::Buff,         60000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Arcane Intellect
+                        { 2139,   K::Interrupt,     24000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Counterspell
+                        { 45438,  K::Defensive,    240000, 0.0f,  0.0f,  20.0f, 1, 1.0f }, // Ice Block
+                        { 11426,  K::Defensive,     25000, 0.0f,  0.0f,  70.0f, 1, 1.0f }, // Ice Barrier
+                        { 12472,  K::Cooldown,     120000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Icy Veins
+                        { 190356, K::DamageAoe,      8000, 0.0f, 35.0f, 100.0f, 3, 1.00f }, // Blizzard
+                        { 120,    K::DamageAoe,     12000, 0.0f, 12.0f, 100.0f, 3, 0.90f }, // Cone of Cold
+                        { 44614,  K::DamageSingle,  20000, 0.0f, 40.0f, 100.0f, 1, 1.35f }, // Flurry
+                        { 30455,  K::DamageSingle,   6000, 0.0f, 40.0f, 100.0f, 1, 1.05f }, // Ice Lance
+                        { 116,    K::DamageSingle,      0, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Frostbolt (cast)
+                        { 1459,   K::Buff,          60000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Arcane Intellect
                     }
                 },
                 // 4: Beast Mastery Hunter (Ranged DPS)
@@ -89,12 +105,13 @@ namespace NorthgateAssist
                     "bm", "Охотник Повелитель зверей (РДД)",
                     28.0f, 0.85f, 3 /*CLASS_HUNTER*/, 0, 0.0f,
                     {
-                        { 147362, AssistSpellKind::Interrupt,    24000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Counter Shot
-                        { 109304, AssistSpellKind::Defensive,   120000, 0.0f,  0.0f,  45.0f, 1, 1.0f }, // Exhilaration
-                        { 2643,   AssistSpellKind::DamageAoe,     4500, 0.0f, 40.0f, 100.0f, 3, 0.90f }, // Multi-Shot
-                        { 34026,  AssistSpellKind::DamageSingle,  7500, 0.0f, 40.0f, 100.0f, 1, 1.35f }, // Kill Command
-                        { 217200, AssistSpellKind::DamageSingle, 12000, 0.0f, 40.0f, 100.0f, 1, 1.15f }, // Barbed Shot
-                        { 193455, AssistSpellKind::DamageSingle,     0, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Cobra Shot
+                        { 147362, K::Interrupt,     24000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Counter Shot
+                        { 109304, K::Defensive,    120000, 0.0f,  0.0f,  45.0f, 1, 1.0f }, // Exhilaration
+                        { 19574,  K::Cooldown,      90000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Bestial Wrath
+                        { 2643,   K::DamageAoe,      4500, 0.0f, 40.0f, 100.0f, 3, 0.90f }, // Multi-Shot
+                        { 53351,  K::DamageSingle,  10000, 0.0f, 40.0f,  20.0f, 1, 1.50f }, // Kill Shot
+                        { 217200, K::DamageSingle,  12000, 0.0f, 40.0f, 100.0f, 1, 1.15f }, // Barbed Shot
+                        { 193455, K::DamageSingle,      0, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Cobra Shot
                     }
                 },
                 // 5: Discipline Priest (Healer that heals by dealing damage - Atonement)
@@ -103,17 +120,17 @@ namespace NorthgateAssist
                     "disc", "Жрец Послушание (Хил-ДД)",
                     25.0f, 0.85f, 5 /*CLASS_PRIEST*/, 0, 0.45f,
                     {
-                        { 17,     AssistSpellKind::HealEmergency,  7500, 0.0f, 40.0f, 50.0f, 1, 1.60f }, // Power Word: Shield
-                        { 19236,  AssistSpellKind::Defensive,     90000, 0.0f,  0.0f, 35.0f, 1, 1.0f }, // Desperate Prayer
-                        { 527,    AssistSpellKind::Dispel,         8000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Purify
-                        { 194509, AssistSpellKind::HealAoe,       20000, 0.0f, 40.0f, 75.0f, 3, 0.90f }, // Power Word: Radiance
-                        { 2061,   AssistSpellKind::HealDirect,     1500, 0.0f, 40.0f, 60.0f, 1, 1.10f }, // Flash Heal
-                        { 2006,   AssistSpellKind::Resurrect,     10000, 0.0f, 40.0f,  0.0f, 1, 1.0f }, // Resurrection
-                        { 21562,  AssistSpellKind::Buff,          60000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Power Word: Fortitude
-                        { 47540,  AssistSpellKind::DamageSingle,   9000, 0.0f, 40.0f, 100.0f, 1, 1.40f }, // Penance
-                        { 8092,   AssistSpellKind::DamageSingle,   9000, 0.0f, 40.0f, 100.0f, 1, 1.20f }, // Mind Blast
-                        { 589,    AssistSpellKind::DamageSingle,  14000, 0.0f, 40.0f, 100.0f, 1, 0.70f }, // Shadow Word: Pain
-                        { 585,    AssistSpellKind::DamageSingle,      0, 0.0f, 30.0f, 100.0f, 1, 0.90f }, // Smite
+                        { 17,     K::HealEmergency,  7500, 0.0f, 40.0f, 50.0f, 1, 1.60f }, // Power Word: Shield
+                        { 19236,  K::Defensive,     90000, 0.0f,  0.0f, 35.0f, 1, 1.0f }, // Desperate Prayer
+                        { 527,    K::Dispel,         8000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Purify
+                        { 194509, K::HealAoe,       20000, 0.0f, 40.0f, 75.0f, 3, 0.90f }, // Power Word: Radiance
+                        { 2061,   K::HealDirect,     1500, 0.0f, 40.0f, 60.0f, 1, 1.10f }, // Flash Heal
+                        { 2006,   K::Resurrect,     10000, 0.0f, 40.0f,  0.0f, 1, 1.0f }, // Resurrection
+                        { 21562,  K::Buff,          60000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Power Word: Fortitude
+                        { 589,    K::DamageSingle,  14000, 0.0f, 40.0f, 100.0f, 1, 0.70f }, // Shadow Word: Pain
+                        { 47540,  K::DamageSingle,   9000, 0.0f, 40.0f, 100.0f, 1, 1.40f }, // Penance (channel)
+                        { 8092,   K::DamageSingle,   9000, 0.0f, 40.0f, 100.0f, 1, 1.20f }, // Mind Blast
+                        { 585,    K::DamageSingle,      0, 0.0f, 30.0f, 100.0f, 1, 0.90f }, // Smite
                     }
                 },
                 // 6: Subtlety Rogue (Melee DPS, stealth companion)
@@ -122,12 +139,14 @@ namespace NorthgateAssist
                     "rogue", "Разбойник Скрытность (Мили-ДД)",
                     3.0f, 0.90f, 4 /*CLASS_ROGUE*/, 1784 /*Stealth*/, 0.0f,
                     {
-                        { 1766,   AssistSpellKind::Interrupt,    15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Kick
-                        { 185311, AssistSpellKind::Defensive,    30000, 0.0f,  0.0f,  50.0f, 1, 1.0f }, // Crimson Vial
-                        { 185438, AssistSpellKind::DamageSingle,     0, 0.0f,  5.0f, 100.0f, 1, 2.20f, true }, // Shadowstrike (opener)
-                        { 197835, AssistSpellKind::DamageAoe,     3000, 0.0f,  8.0f, 100.0f, 3, 0.85f }, // Shuriken Storm
-                        { 196819, AssistSpellKind::DamageSingle,  7500, 0.0f,  5.0f, 100.0f, 1, 1.50f }, // Eviscerate
-                        { 53,     AssistSpellKind::DamageSingle,     0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Backstab
+                        { 36554,  K::GapCloser,     30000, 8.0f, 25.0f, 100.0f, 1, 1.0f }, // Shadowstep
+                        { 1766,   K::Interrupt,     15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Kick
+                        { 185311, K::Defensive,     30000, 0.0f,  0.0f,  50.0f, 1, 1.0f }, // Crimson Vial
+                        { 121471, K::Cooldown,      90000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Shadow Blades
+                        { 185438, K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 2.20f, true }, // Shadowstrike (opener)
+                        { 197835, K::DamageAoe,      3000, 0.0f,  8.0f, 100.0f, 3, 0.85f }, // Shuriken Storm
+                        { 196819, K::DamageSingle,   7500, 0.0f,  5.0f, 100.0f, 1, 1.50f }, // Eviscerate
+                        { 53,     K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Backstab
                     }
                 },
                 // 7: Feral Druid (Melee DPS, stealth companion in cat form)
@@ -136,13 +155,15 @@ namespace NorthgateAssist
                     "feral", "Друид Сила зверя (Мили-ДД)",
                     3.0f, 0.90f, 11 /*CLASS_DRUID*/, 5215 /*Prowl*/, 0.0f,
                     {
-                        { 106839, AssistSpellKind::Interrupt,    15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Skull Bash
-                        { 61336,  AssistSpellKind::Defensive,   120000, 0.0f,  0.0f,  40.0f, 1, 1.0f }, // Survival Instincts
-                        { 1822,   AssistSpellKind::DamageSingle,     0, 0.0f,  5.0f, 100.0f, 1, 2.00f, true }, // Rake (from Prowl)
-                        { 106830, AssistSpellKind::DamageAoe,     6000, 0.0f,  8.0f, 100.0f, 2, 0.85f }, // Thrash
-                        { 106785, AssistSpellKind::DamageAoe,     3000, 0.0f,  8.0f, 100.0f, 3, 0.80f }, // Swipe
-                        { 22568,  AssistSpellKind::DamageSingle,  7500, 0.0f,  5.0f, 100.0f, 1, 1.50f }, // Ferocious Bite
-                        { 5221,   AssistSpellKind::DamageSingle,     0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Shred
+                        { 106839, K::Interrupt,     15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Skull Bash
+                        { 61336,  K::Defensive,    120000, 0.0f,  0.0f,  40.0f, 1, 1.0f }, // Survival Instincts
+                        { 5217,   K::Cooldown,      30000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Tiger's Fury
+                        { 1822,   K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 2.00f, true }, // Rake (from Prowl)
+                        { 106830, K::DamageAoe,      6000, 0.0f,  8.0f, 100.0f, 2, 0.85f }, // Thrash
+                        { 106785, K::DamageAoe,      3000, 0.0f,  8.0f, 100.0f, 3, 0.80f }, // Swipe
+                        { 1822,   K::DamageSingle,  12000, 0.0f,  5.0f, 100.0f, 1, 0.80f }, // Rake (bleed upkeep)
+                        { 22568,  K::DamageSingle,   7500, 0.0f,  5.0f, 100.0f, 1, 1.50f }, // Ferocious Bite
+                        { 5221,   K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Shred
                     }
                 },
             };

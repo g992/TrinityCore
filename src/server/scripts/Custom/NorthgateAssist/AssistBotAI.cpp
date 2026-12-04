@@ -15,6 +15,8 @@
 
 #include "AssistBotAI.h"
 #include "AssistManager.h"
+#include "AssistPairing.h"
+#include "GameTime.h"
 #include "AssistSquad.h"
 #include "AssistStrategies.h"
 #include "AssistTactics.h"
@@ -48,6 +50,53 @@ namespace NorthgateAssist
         bool UsesMeleeAutoAttack(AssistSpecProfile const& profile)
         {
             return profile.role == AssistRole::Tank || profile.role == AssistRole::MeleeDps;
+        }
+
+        // Real casts keep their cast time / channel and animations, but ignore player-only requirements
+        constexpr TriggerCastFlags REAL_CAST_FLAGS = TriggerCastFlags(
+            TRIGGERED_IGNORE_GCD | TRIGGERED_IGNORE_SPELL_AND_CATEGORY_CD | TRIGGERED_IGNORE_POWER_COST |
+            TRIGGERED_IGNORE_REAGENT_COST | TRIGGERED_IGNORE_SHAPESHIFT | TRIGGERED_IGNORE_CASTER_AURAS |
+            TRIGGERED_DONT_REPORT_CAST_ERROR | TRIGGERED_IGNORE_EQUIPPED_ITEM_REQUIREMENT | TRIGGERED_IGNORE_CASTER_AURASTATE |
+            TRIGGERED_IGNORE_CAST_ITEM);
+
+        bool HasDirectDamageEffect(SpellInfo const* spellInfo)
+        {
+            for (SpellEffectInfo const& effect : spellInfo->GetEffects())
+            {
+                switch (effect.Effect)
+                {
+                    case SPELL_EFFECT_SCHOOL_DAMAGE:
+                    case SPELL_EFFECT_WEAPON_DAMAGE:
+                    case SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL:
+                    case SPELL_EFFECT_NORMALIZED_WEAPON_DMG:
+                    case SPELL_EFFECT_WEAPON_PERCENT_DAMAGE:
+                    case SPELL_EFFECT_TRIGGER_SPELL:
+                    case SPELL_EFFECT_TRIGGER_MISSILE:
+                        return true;
+                    default:
+                        break;
+                }
+                if (effect.IsAura(SPELL_AURA_PERIODIC_TRIGGER_SPELL) && spellInfo->IsChanneled())
+                    return true;
+            }
+            return false;
+        }
+
+        bool HasDirectHealEffect(SpellInfo const* spellInfo)
+        {
+            for (SpellEffectInfo const& effect : spellInfo->GetEffects())
+            {
+                if (effect.Effect == SPELL_EFFECT_HEAL || effect.Effect == SPELL_EFFECT_TRIGGER_SPELL || effect.Effect == SPELL_EFFECT_TRIGGER_MISSILE)
+                    return true;
+                if (effect.IsAura(SPELL_AURA_PERIODIC_HEAL))
+                    return true;
+            }
+            return false;
+        }
+
+        bool NeedsDestination(SpellInfo const* spellInfo)
+        {
+            return (spellInfo->GetExplicitTargetMask() & TARGET_FLAG_DEST_LOCATION) != 0;
         }
     }
 
@@ -108,6 +157,25 @@ namespace NorthgateAssist
             me->SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, 1.0f);
         }
         me->UpdateDamagePhysical(BASE_ATTACK);
+
+        ApplyLevelAppearance(level);
+    }
+
+    void AssistBotAI::ApplyLevelAppearance(uint8 level)
+    {
+        if (_appearanceLevel == level)
+            return;
+        _appearanceLevel = level;
+
+        std::optional<AssistAppearance> look = AssistPairing::Instance().PickAppearance(_spec, level, me->GetGUID().GetCounter());
+        if (!look)
+            return;
+
+        if (look->displayId && me->GetDisplayId() != look->displayId)
+            me->SetDisplayId(look->displayId, true);
+
+        for (uint32 slot = 0; slot < 3; ++slot)
+            me->SetVirtualItem(slot, look->items[slot]);
     }
 
     void AssistBotAI::Reset()
@@ -193,16 +261,20 @@ namespace NorthgateAssist
 
         if (!spellInfo)
         {
+            _scripted = true;
             Unit::DealDamage(me, target, amount, nullptr, SPELL_DIRECT_DAMAGE, SPELL_SCHOOL_MASK_NORMAL, nullptr, false);
+            _scripted = false;
             return amount;
         }
 
+        _scripted = true;
         SpellNonMeleeDamage damageInfo(me, target, spellInfo, { spellInfo->GetSpellXSpellVisualId(me), 0 }, spellInfo->GetSchoolMask());
         me->CalculateSpellDamageTaken(&damageInfo, static_cast<int32>(amount), spellInfo);
         Unit::DealDamageMods(damageInfo.attacker, damageInfo.target, damageInfo.damage, &damageInfo.absorb);
         uint32 dealt = damageInfo.damage;
         me->SendSpellNonMeleeDamageLog(&damageInfo);
         me->DealSpellDamage(&damageInfo, true);
+        _scripted = false;
         return dealt;
     }
 
@@ -215,8 +287,77 @@ namespace NorthgateAssist
         if (squad)
             squad->RegisterIncomingHeal(target->GetGUID(), me->GetGUID(), amount, cfg.gcdMs);
 
+        _scripted = true;
         HealInfo healInfo(me, target, amount, spellInfo, spellInfo ? spellInfo->GetSchoolMask() : SPELL_SCHOOL_MASK_HOLY);
         me->HealBySpell(healInfo);
+        _scripted = false;
+    }
+
+    bool AssistBotAI::TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal)
+    {
+        if (!spellInfo || !target)
+            return false;
+
+        uint32 castTime = spellInfo->CalcCastTime();
+        if (spellInfo->IsChanneled())
+            castTime = std::max<uint32>(castTime, static_cast<uint32>(std::max(0, spellInfo->GetMaxDuration())));
+
+        _pendingSpellId = def.spellId;
+        _pendingDamage = pendingDamage;
+        _pendingHeal = pendingHeal;
+        _pendingUntil = GameTime::GetGameTimeMS() + castTime + 2500; // cast + projectile travel
+
+        SpellCastResult result = NeedsDestination(spellInfo)
+            ? me->CastSpell(target->GetPosition(), def.spellId, CastSpellExtraArgs(REAL_CAST_FLAGS))
+            : me->CastSpell(target, def.spellId, CastSpellExtraArgs(REAL_CAST_FLAGS));
+
+        if (result != SPELL_CAST_OK)
+        {
+            _pendingUntil = 0;
+            return false;
+        }
+        return true;
+    }
+
+    void AssistBotAI::ResolveSpellDamage(SpellInfo const* spellInfo, int32& damage) const
+    {
+        if (_scripted || damage <= 0)
+            return;
+
+        if (_pendingUntil && GameTime::GetGameTimeMS() <= _pendingUntil && _pendingDamage)
+        {
+            // Main spell hit gets the full balanced amount, triggered sub-hits (Rampage, Penance bolts...) half of it
+            bool mainHit = spellInfo && spellInfo->Id == _pendingSpellId;
+            damage = static_cast<int32>(mainHit ? _pendingDamage : std::max<uint32>(1, _pendingDamage / 2));
+            return;
+        }
+
+        // Untracked damage (procs, leftovers) is clamped so it can never dominate
+        damage = std::min<int32>(damage, static_cast<int32>(_abilityDamage * 0.35f) + 1);
+    }
+
+    void AssistBotAI::ResolvePeriodicDamage(uint32& damage) const
+    {
+        if (_scripted)
+            return;
+        // DoT ticks: about a quarter of an average ability per tick
+        damage = std::min<uint32>(damage, static_cast<uint32>(_abilityDamage * 0.25f) + 1);
+    }
+
+    void AssistBotAI::ResolveHeal(Unit const* receiver, uint32& gain) const
+    {
+        if (_scripted || gain == 0)
+            return;
+
+        if (_pendingUntil && GameTime::GetGameTimeMS() <= _pendingUntil && _pendingHeal)
+        {
+            gain = _pendingHeal;
+            return;
+        }
+
+        // HoT ticks / incidental self-heals of damage spells (Bloodthirst...)
+        uint32 cap = receiver ? static_cast<uint32>(receiver->GetMaxHealth() * 0.04f) : gain;
+        gain = std::min(gain, std::max<uint32>(1, cap));
     }
 
     void AssistBotAI::ApplyAtonement(uint32 damageDone, AssistSquad* squad)
@@ -375,13 +516,26 @@ namespace NorthgateAssist
             case AssistSpellKind::HealEmergency:
             case AssistSpellKind::HealHot:
             {
-                PlaySpellVisual(spellInfo, target, false);
-                DealScaledHeal(target, EstimateHealAmount(def, target), spellInfo, squad);
+                uint32 amount = EstimateHealAmount(def, target);
+                if (squad)
+                    squad->RegisterIncomingHeal(target->GetGUID(), me->GetGUID(), amount, cfg.gcdMs + (spellInfo ? spellInfo->CalcCastTime() : 0));
+
+                bool realHeal = spellInfo && HasDirectHealEffect(spellInfo);
+                bool cast = TryRealCast(def, spellInfo, target, 0, realHeal ? amount : 0);
+                if (!cast || !realHeal)
+                {
+                    // Shields / failed casts: visual + scripted heal of the same size
+                    if (!cast)
+                        PlaySpellVisual(spellInfo, target, false);
+                    DealScaledHeal(target, amount, spellInfo, nullptr);
+                }
                 break;
             }
             case AssistSpellKind::HealAoe:
             {
-                PlaySpellVisual(spellInfo, target, false);
+                // Animation from the real cast (its own heals are clamped as untracked), amounts from the loop below
+                if (!TryRealCast(def, spellInfo, target, 0, 0))
+                    PlaySpellVisual(spellInfo, target, false);
                 if (squad)
                 {
                     if (Player* owner = ObjectAccessor::FindPlayer(_ownerGuid))
@@ -398,25 +552,47 @@ namespace NorthgateAssist
                 if (spellInfo)
                     me->CastSpell(me, def.spellId, utilityArgs);
                 // Scripted part of the defensive: a modest self-heal so it matters at any gear level
+                _scripted = true;
                 HealInfo healInfo(me, me, static_cast<uint32>(me->GetMaxHealth() * 0.15f), spellInfo, SPELL_SCHOOL_MASK_NORMAL);
                 me->HealBySpell(healInfo);
+                _scripted = false;
                 break;
             }
             case AssistSpellKind::Buff:
+            case AssistSpellKind::Cooldown:
             {
                 if (spellInfo)
-                    me->CastSpell(target, def.spellId, utilityArgs);
+                    me->CastSpell(def.kind == AssistSpellKind::Cooldown ? static_cast<Unit*>(me) : target, def.spellId, utilityArgs);
+                break;
+            }
+            case AssistSpellKind::GapCloser:
+            {
+                if (!TryRealCast(def, spellInfo, target, EstimateDamageAmount(def), 0))
+                    return false;
                 break;
             }
             case AssistSpellKind::DamageSingle:
             {
-                PlaySpellVisual(spellInfo, target, melee);
-                uint32 dealt = DealScaledDamage(target, EstimateDamageAmount(def), spellInfo);
-                ApplyAtonement(dealt, squad);
+                uint32 amount = EstimateDamageAmount(def);
+                if (spellInfo && HasDirectDamageEffect(spellInfo) && TryRealCast(def, spellInfo, target, amount, 0))
+                    ApplyAtonement(amount, squad);
+                else
+                {
+                    // Spells without a direct damage effect (or failed casts): animation + scripted damage
+                    if (!spellInfo || !TryRealCast(def, spellInfo, target, 0, 0))
+                        PlaySpellVisual(spellInfo, target, melee);
+                    ApplyAtonement(DealScaledDamage(target, amount, spellInfo), squad);
+                }
                 break;
             }
             case AssistSpellKind::DamageAoe:
             {
+                uint32 amount = EstimateDamageAmount(def);
+                if (spellInfo && HasDirectDamageEffect(spellInfo) && TryRealCast(def, spellInfo, target, amount, 0))
+                {
+                    ApplyAtonement(amount, squad);
+                    break;
+                }
                 PlaySpellVisual(spellInfo, target, melee);
                 uint32 perTarget = EstimateDamageAmount(def);
                 uint32 total = 0;
@@ -478,6 +654,10 @@ namespace NorthgateAssist
             me->DespawnOrUnsummon();
             return;
         }
+
+        // Finish the current cast / channel like a player would
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
 
         // 1. Tactical survival: step out of hostile AreaTriggers (void zones)
         if (_avoidTimer == 0 && Tactics::TryAvoidHostileAreaTrigger(me, owner))

@@ -59,7 +59,9 @@ namespace NorthgateAssist
         HealAoe,
         Dispel,
         Resurrect,
-        Buff
+        Buff,
+        Cooldown,   // offensive self-buff used on cooldown in combat (Avatar, Icy Veins, ...)
+        GapCloser   // closes distance to the target (Charge, Shadowstep, ...)
     };
 
     struct AssistSpellDef

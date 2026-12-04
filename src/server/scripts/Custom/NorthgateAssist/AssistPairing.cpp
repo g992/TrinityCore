@@ -48,6 +48,60 @@ namespace NorthgateAssist
         TC_LOG_INFO("server.loading", ">> NorthgateAssist: loaded {} companion pairings", _pairings.size());
     }
 
+    void AssistPairing::LoadAppearances()
+    {
+        _appearances.clear();
+
+        QueryResult result = WorldDatabase.Query("SELECT `CompanionSpec`, `MinLevel`, `MaxLevel`, `DisplayID`, `ItemID1`, `ItemID2`, `ItemID3` FROM `northgate_assist_appearance`");
+        if (!result)
+        {
+            TC_LOG_INFO("server.loading", ">> NorthgateAssist: table northgate_assist_appearance is empty or missing, companions keep template models");
+            return;
+        }
+
+        uint32 count = 0;
+        do
+        {
+            Field* fields = result->Fetch();
+            std::string token = fields[0].GetString();
+            std::optional<AssistSpec> spec = ParseSpecOrRole(token);
+            if (!spec)
+            {
+                TC_LOG_ERROR("sql.sql", "northgate_assist_appearance: unknown CompanionSpec '{}', skipped", token);
+                continue;
+            }
+
+            AssistAppearance look;
+            look.minLevel = fields[1].GetUInt8();
+            look.maxLevel = fields[2].GetUInt8();
+            look.displayId = fields[3].GetUInt32();
+            for (uint8 i = 0; i < 3; ++i)
+                look.items[i] = fields[4 + i].GetUInt32();
+
+            _appearances[static_cast<uint8>(*spec)].push_back(look);
+            ++count;
+        } while (result->NextRow());
+
+        TC_LOG_INFO("server.loading", ">> NorthgateAssist: loaded {} companion appearances", count);
+    }
+
+    std::optional<AssistAppearance> AssistPairing::PickAppearance(AssistSpec spec, uint8 level, uint64 seed) const
+    {
+        auto itr = _appearances.find(static_cast<uint8>(spec));
+        if (itr == _appearances.end())
+            return std::nullopt;
+
+        std::vector<AssistAppearance const*> matching;
+        for (AssistAppearance const& look : itr->second)
+            if (level >= look.minLevel && level <= look.maxLevel)
+                matching.push_back(&look);
+
+        if (matching.empty())
+            return std::nullopt;
+
+        return *matching[seed % matching.size()];
+    }
+
     AssistSpec AssistPairing::ResolveDefault(Player const* player) const
     {
         if (!player)

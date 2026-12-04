@@ -43,6 +43,12 @@ namespace NorthgateAssist
         // Threat helper for tanks: roughly what one GCD of damage is worth
         uint32 ComputeBasePower() const { return static_cast<uint32>(_abilityDamage); }
 
+        // Damage/heal override hooks (called from the module's UnitScript)
+        void ResolveSpellDamage(SpellInfo const* spellInfo, int32& damage) const;
+        void ResolvePeriodicDamage(uint32& damage) const;
+        void ResolveHeal(Unit const* receiver, uint32& gain) const;
+        bool IsTank() const { return GetProfile().role == AssistRole::Tank; }
+
         // ScriptedAI overrides
         void Reset() override;
         void UpdateAI(uint32 diff) override;
@@ -55,6 +61,8 @@ namespace NorthgateAssist
         void LeaveStealth();
 
         void PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee);
+        bool TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal);
+        void ApplyLevelAppearance(uint8 level);
         uint32 DealScaledDamage(Unit* target, uint32 amount, SpellInfo const* spellInfo);
         void DealScaledHeal(Unit* target, uint32 amount, SpellInfo const* spellInfo, AssistSquad* squad);
         void ApplyAtonement(uint32 damageDone, AssistSquad* squad);
@@ -73,6 +81,14 @@ namespace NorthgateAssist
 
         float _abilityDamage = 10.0f;   // damage of a powerMultiplier=1.0 ability
         bool _stealthed = false;
+        bool _scripted = false;         // true while the module itself deals damage/heal (skip overrides)
+        uint8 _appearanceLevel = 0;
+
+        // Pending real cast: its hits are replaced by these balanced amounts
+        uint32 _pendingSpellId = 0;
+        uint32 _pendingDamage = 0;
+        uint32 _pendingHeal = 0;
+        uint32 _pendingUntil = 0;
 
         std::unordered_map<uint32, uint32> _spellCooldowns;
     };

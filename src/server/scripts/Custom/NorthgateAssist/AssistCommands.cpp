@@ -10,6 +10,7 @@
 #include "Chat.h"
 #include "ChatCommand.h"
 #include "Creature.h"
+#include "ThreatManager.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "RBAC.h"
@@ -68,6 +69,49 @@ namespace
         void OnPlayerRepop(Player* player) override
         {
             AssistManager::Instance().OnPlayerRepop(player);
+        }
+    };
+
+    AssistBotAI* GetAssistAI(Unit* unit)
+    {
+        Creature* creature = unit ? unit->ToCreature() : nullptr;
+        if (!creature || creature->GetEntry() < CREATURE_ENTRY_BASE || creature->GetEntry() >= CREATURE_ENTRY_BASE + 100)
+            return nullptr;
+        return dynamic_cast<AssistBotAI*>(creature->AI());
+    }
+
+    // Replaces the numbers of real spell casts by balanced amounts and gives tanks their threat
+    class northgate_assist_unitscript : public UnitScript
+    {
+    public:
+        northgate_assist_unitscript() : UnitScript("northgate_assist_unitscript") { }
+
+        void ModifySpellDamageTaken(Unit* /*target*/, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override
+        {
+            if (AssistBotAI* ai = GetAssistAI(attacker))
+                ai->ResolveSpellDamage(spellInfo, damage);
+        }
+
+        void ModifyPeriodicDamageAurasTick(Unit* /*target*/, Unit* attacker, uint32& damage) override
+        {
+            if (AssistBotAI* ai = GetAssistAI(attacker))
+                ai->ResolvePeriodicDamage(damage);
+        }
+
+        void OnHeal(Unit* healer, Unit* receiver, uint32& gain) override
+        {
+            if (AssistBotAI* ai = GetAssistAI(healer))
+                ai->ResolveHeal(receiver, gain);
+        }
+
+        void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
+        {
+            // Tank stance: every point of tank damage is worth 4x threat
+            if (!damage || !victim || !victim->CanHaveThreatList())
+                return;
+            if (AssistBotAI* ai = GetAssistAI(attacker))
+                if (ai->IsTank())
+                    victim->GetThreatManager().AddThreat(attacker, static_cast<float>(damage) * 3.0f, nullptr, true, true);
         }
     };
 
@@ -450,5 +494,6 @@ void AddSC_northgate_assist()
     new northgate_assist_worldscript();
     new northgate_assist_playerscript();
     new npc_northgate_assist();
+    new northgate_assist_unitscript();
     new northgate_assist_commandscript();
 }

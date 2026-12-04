@@ -41,6 +41,7 @@ namespace NorthgateAssist
             _config.enabled, _config.damageScale, _config.healScale, _config.soloKillSeconds, _config.autoWorldCompanion, _config.virtualParty);
 
         AssistPairing::Instance().LoadPairings();
+        AssistPairing::Instance().LoadAppearances();
     }
 
     AssistSquad* AssistManager::GetSquad(ObjectGuid ownerGuid)

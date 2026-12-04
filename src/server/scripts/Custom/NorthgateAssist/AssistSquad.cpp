@@ -626,10 +626,7 @@ namespace NorthgateAssist
             ++index;
         }
 
-        partyUpdate.LootSettings.emplace();
-        partyUpdate.LootSettings->Method = FREE_FOR_ALL;
-        partyUpdate.LootSettings->Threshold = ITEM_QUALITY_UNCOMMON;
-
+        // No LootSettings: the client prints a loot-threshold notice every time it receives them
         partyUpdate.DifficultySettings.emplace();
         partyUpdate.DifficultySettings->DungeonDifficultyID = owner->GetDungeonDifficultyID();
         partyUpdate.DifficultySettings->RaidDifficultyID = owner->GetRaidDifficultyID();
