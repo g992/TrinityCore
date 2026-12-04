@@ -32,6 +32,7 @@ namespace NorthgateAssist
         _config.virtualParty   = sConfigMgr->GetBoolDefault("NorthgateAssist.VirtualParty", true);
         _config.soloKillSeconds = sConfigMgr->GetFloatDefault("NorthgateAssist.SoloKillSeconds", 22.0f);
         _config.stateUpdateMs  = sConfigMgr->GetIntDefault("NorthgateAssist.StateUpdateMs", 1000);
+        _config.respawnSeconds = sConfigMgr->GetIntDefault("NorthgateAssist.RespawnSeconds", 90);
         _config.maxDungeonBots = sConfigMgr->GetIntDefault("NorthgateAssist.MaxDungeonBots", 4);
         _config.maxRaidBots    = sConfigMgr->GetIntDefault("NorthgateAssist.MaxRaidBots", 19);
         _config.reactionMs     = sConfigMgr->GetIntDefault("NorthgateAssist.ReactionMs", 200);

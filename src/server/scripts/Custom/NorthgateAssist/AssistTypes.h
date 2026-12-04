@@ -103,6 +103,7 @@ namespace NorthgateAssist
         bool virtualParty        = true;  // Show bots in the owner's party frames while the owner is not in a real group
         float soloKillSeconds    = 22.0f; // Time a single DPS bot needs to kill a normal mob of owner's level alone
         uint32 stateUpdateMs     = 1000;  // Addon state push interval
+        uint32 respawnSeconds    = 90;    // A dead companion comes back to its owner after this delay
         uint32 maxDungeonBots    = 4;
         uint32 maxRaidBots       = 19;
         uint32 reactionMs        = 200;

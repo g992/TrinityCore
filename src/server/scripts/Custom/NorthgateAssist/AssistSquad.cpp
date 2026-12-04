@@ -74,17 +74,9 @@ namespace NorthgateAssist
 
         AssistSpecProfile const& profile = GetSpecProfile(spec);
 
-        float angleOffset = static_cast<float>(M_PI) + (static_cast<float>(_members.size()) - 1.5f) * 0.45f;
-        Position spawnPos = owner->GetNearPosition(3.0f, angleOffset);
-
-        TempSummon* summon = owner->SummonCreature(profile.creatureEntry, spawnPos, TEMPSUMMON_MANUAL_DESPAWN);
+        TempSummon* summon = SummonBot(owner, spec, static_cast<uint8>(_members.size()));
         if (!summon)
             return nullptr;
-
-        summon->SetFaction(owner->GetFaction());
-        summon->SetOwnerGUID(owner->GetGUID());
-        summon->SetCreatorGUID(owner->GetGUID());
-        summon->SetReactState(REACT_PASSIVE); // Full AI control via AssistBotAI
 
         AssistMember member;
         member.guid = summon->GetGUID();
@@ -102,6 +94,72 @@ namespace NorthgateAssist
         RebalanceRoles();
         _partyDirty = true;
         return summon;
+    }
+
+    TempSummon* AssistSquad::SummonBot(Player* owner, AssistSpec spec, uint8 slot)
+    {
+        AssistSpecProfile const& profile = GetSpecProfile(spec);
+
+        float angleOffset = static_cast<float>(M_PI) + (static_cast<float>(slot) - 1.5f) * 0.45f;
+        Position spawnPos = owner->GetNearPosition(3.0f, angleOffset);
+
+        TempSummon* summon = owner->SummonCreature(profile.creatureEntry, spawnPos, TEMPSUMMON_MANUAL_DESPAWN);
+        if (!summon)
+            return nullptr;
+
+        summon->SetFaction(owner->GetFaction());
+        summon->SetOwnerGUID(owner->GetGUID());
+        summon->SetCreatorGUID(owner->GetGUID());
+        summon->SetReactState(REACT_PASSIVE); // Full AI control via AssistBotAI
+        return summon;
+    }
+
+    void AssistSquad::ProcessRespawns(Player* owner)
+    {
+        if (!owner || !owner->IsInWorld())
+            return;
+
+        uint32 now = GameTime::GetGameTimeMS();
+        uint32 delayMs = AssistManager::Instance().GetConfig().respawnSeconds * IN_MILLISECONDS;
+
+        for (AssistMember& member : _members)
+        {
+            Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
+            bool alive = bot && bot->IsInWorld() && bot->IsAlive();
+
+            if (alive)
+            {
+                member.respawnAt = 0; // resurrected by a healer in the meantime
+                continue;
+            }
+
+            if (!member.respawnAt)
+            {
+                member.respawnAt = now + delayMs;
+                _partyDirty = true;
+                continue;
+            }
+
+            if (now < member.respawnAt || !owner->IsAlive())
+                continue;
+
+            // Time is up: remove the corpse and bring a fresh bot next to the owner
+            if (bot)
+                bot->DespawnOrUnsummon();
+
+            TempSummon* summon = SummonBot(owner, member.spec, member.formationSlot);
+            if (!summon)
+                continue;
+
+            member.guid = summon->GetGUID();
+            member.respawnAt = 0;
+            if (auto* botAI = dynamic_cast<AssistBotAI*>(summon->AI()))
+            {
+                botAI->BindToSquad(_ownerGuid, member.spec, member.formationSlot);
+                botAI->SyncWithOwner(owner);
+            }
+            _partyDirty = true;
+        }
     }
 
     void AssistSquad::DismissAll()
@@ -156,6 +214,8 @@ namespace NorthgateAssist
         _members.erase(
             std::remove_if(_members.begin(), _members.end(), [&](AssistMember const& m)
             {
+                if (m.respawnAt)
+                    return false; // waiting for respawn, corpse may already be gone
                 Creature* bot = ObjectAccessor::GetCreature(*owner, m.guid);
                 return !bot || !bot->IsInWorld();
             }),
@@ -555,6 +615,7 @@ namespace NorthgateAssist
         if (!owner || !owner->IsInWorld())
             return;
 
+        ProcessRespawns(owner);
         CleanupInvalidMembers(owner);
 
         AssistConfig const& cfg = AssistManager::Instance().GetConfig();
@@ -688,16 +749,20 @@ namespace NorthgateAssist
         SendAssistAddonMessage(owner, Trinity::StringFormat("S\t{}\t{}\t{}", static_cast<uint32>(_mode), _stayInPlace ? 1 : 0, _members.size()));
 
         uint32 idx = 0;
+        uint32 now = GameTime::GetGameTimeMS();
+        uint32 respawnTotal = AssistManager::Instance().GetConfig().respawnSeconds;
         for (AssistMember const& member : _members)
         {
             Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
-            if (!bot)
-                continue;
+            bool alive = bot && bot->IsAlive();
+            uint32 respawnLeft = member.respawnAt > now ? (member.respawnAt - now + 999) / 1000 : 0;
+            std::string name = bot ? bot->GetName() : GetSpecProfile(member.spec).displayName;
 
-            // M <idx> <spec> <role> <hp%> <alive> <mainTank> <name>
-            SendAssistAddonMessage(owner, Trinity::StringFormat("M\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            // M <idx> <spec> <role> <hp%> <alive> <mainTank> <respawnLeftSec> <respawnTotalSec> <name>
+            SendAssistAddonMessage(owner, Trinity::StringFormat("M\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 ++idx, GetSpecProfile(member.spec).shortName, RoleChar(member.role),
-                static_cast<uint32>(bot->GetHealthPct() + 0.5f), bot->IsAlive() ? 1 : 0, member.isMainTank ? 1 : 0, bot->GetName()));
+                alive ? static_cast<uint32>(bot->GetHealthPct() + 0.5f) : 0, alive ? 1 : 0, member.isMainTank ? 1 : 0,
+                respawnLeft, respawnTotal, name));
         }
 
         SendAssistAddonMessage(owner, "E");

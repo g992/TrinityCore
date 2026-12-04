@@ -12,6 +12,7 @@
 #include <vector>
 
 class Creature;
+class TempSummon;
 class Player;
 class Unit;
 
@@ -28,6 +29,7 @@ namespace NorthgateAssist
         bool isMainTank      = false;
         bool isTankHealer    = false;
         uint8 formationSlot  = 0;
+        uint32 respawnAt     = 0;   // GameTime ms when a dead bot comes back (0 = alive)
     };
 
     struct IncomingHealEntry
@@ -85,7 +87,11 @@ namespace NorthgateAssist
         void ClearVirtualParty(Player* owner);
         void MarkDirty() { _partyDirty = true; }
 
+        // Dead companions come back to the owner after NorthgateAssist.RespawnSeconds
+        void ProcessRespawns(Player* owner);
+
     private:
+        TempSummon* SummonBot(Player* owner, AssistSpec spec, uint8 slot);
         void SendVirtualParty(Player* owner);
         void SendVirtualMemberStates(Player* owner);
         void SendAddonState(Player* owner);

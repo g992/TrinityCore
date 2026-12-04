@@ -5,7 +5,7 @@
 --   L <code> <role> <display>        spec catalog (reply to .assist ui)
 --   C <choice> <default> <disabled>  current companion choice
 --   S <mode> <stay> <count>          squad header, followed by
---   M <idx> <code> <role> <hp> <alive> <mainTank> <name>
+--   M <idx> <code> <role> <hp> <alive> <mainTank> <respawnLeft> <respawnTotal> <name>
 --   E                                end of state
 
 local ADDON_NAME = ...
@@ -110,8 +110,24 @@ for i = 1, MAX_ROWS do
     row:SetSize(250, 20)
     row:SetPoint("TOPLEFT", 10, -60 - (i - 1) * 23)
 
+    -- Role square; while the companion is dead it shows a filling circle until respawn
+    local square = CreateFrame("Frame", nil, row)
+    square:SetSize(20, 20)
+    square:SetPoint("LEFT")
+    local squareTex = square:CreateTexture(nil, "ARTWORK")
+    squareTex:SetAllPoints()
+    squareTex:SetColorTexture(0.3, 0.3, 0.3, 1)
+    local roleLetter = square:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    roleLetter:SetPoint("CENTER")
+    local cd = CreateFrame("Cooldown", nil, square, "CooldownFrameTemplate")
+    cd:SetAllPoints()
+    cd:SetDrawEdge(true)
+    cd:SetReverse(true)
+    cd:SetHideCountdownNumbers(true)
+
     local bar = CreateFrame("StatusBar", nil, row)
-    bar:SetAllPoints()
+    bar:SetPoint("TOPLEFT", square, "TOPRIGHT", 3, 0)
+    bar:SetPoint("BOTTOMRIGHT")
     bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
     bar:SetMinMaxValues(0, 100)
     local bg = bar:CreateTexture(nil, "BACKGROUND")
@@ -126,6 +142,8 @@ for i = 1, MAX_ROWS do
     hp:SetPoint("RIGHT", -4, 0)
 
     row.bar, row.name, row.hp = bar, name, hp
+    row.squareTex, row.roleLetter, row.cd = squareTex, roleLetter, cd
+    row.cdKey = nil
     row:Hide()
     rows[i] = row
 end
@@ -237,16 +255,30 @@ local function Refresh()
         local row, m = rows[i], state.members[i]
         if m then
             local color = ROLE_COLORS[m.role] or { 0.7, 0.7, 0.7 }
+            row.squareTex:SetColorTexture(color[1] * 0.6, color[2] * 0.6, color[3] * 0.6, 1)
+            row.roleLetter:SetText(string.sub(ROLE_LABELS[m.role] or "?", 1, 2))
             if m.alive then
                 row.bar:SetStatusBarColor(color[1], color[2], color[3])
                 row.bar:SetValue(m.hp)
                 row.hp:SetText(m.hp .. "%")
+                row.cd:Clear()
+                row.cdKey = nil
             else
                 row.bar:SetStatusBarColor(0.3, 0.3, 0.3)
                 row.bar:SetValue(0)
-                row.hp:SetText("|cffff4444мёртв|r")
+                if m.respawnLeft > 0 then
+                    row.hp:SetText(string.format("|cffffcc00возрождение %d:%02d|r", math.floor(m.respawnLeft / 60), m.respawnLeft % 60))
+                    -- Restart the swipe only when a new death timer begins (keeps the animation smooth)
+                    local start = GetTime() - (m.respawnTotal - m.respawnLeft)
+                    if not row.cdKey or math.abs(row.cdKey - start) > 2 then
+                        row.cd:SetCooldown(start, m.respawnTotal)
+                        row.cdKey = start
+                    end
+                else
+                    row.hp:SetText("|cffff4444мёртв|r")
+                end
             end
-            row.name:SetText(string.format("[%s] %s%s", ROLE_LABELS[m.role] or "?", m.name, m.mainTank and " |cffffcc00★|r" or ""))
+            row.name:SetText(string.format("%s%s", m.name, m.mainTank and " |cffffcc00(ОТ)|r" or ""))
             row:Show()
         else
             row:Hide()
@@ -293,7 +325,8 @@ local function OnStateMessage(msg)
         state.pending = {}
     elseif kind == "M" then
         table.insert(state.pending, {
-            code = f[3], role = f[4], hp = tonumber(f[5]) or 0, alive = f[6] == "1", mainTank = f[7] == "1", name = f[8] or "?",
+            code = f[3], role = f[4], hp = tonumber(f[5]) or 0, alive = f[6] == "1", mainTank = f[7] == "1",
+            respawnLeft = tonumber(f[8]) or 0, respawnTotal = tonumber(f[9]) or 90, name = f[10] or "?",
         })
     elseif kind == "E" then
         state.members = state.pending
