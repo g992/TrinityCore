@@ -7,6 +7,7 @@
 #include "AssistSquad.h"
 #include "AssistTactics.h"
 #include "Creature.h"
+#include "MotionMaster.h"
 #include "Player.h"
 #include "ThreatManager.h"
 #include <algorithm>
@@ -25,7 +26,8 @@ namespace NorthgateAssist::Strategies
             {
                 if (def.kind != kind)
                     continue;
-                if ((kind == AssistSpellKind::Buff || kind == AssistSpellKind::HealHot) && target->HasAura(def.spellId))
+                if ((kind == AssistSpellKind::Buff || kind == AssistSpellKind::HealHot) &&
+                    target->HasAura(def.spellId, bot.GetProfile().dataBacked ? bot.GetBot()->GetGUID() : ObjectGuid::Empty))
                     continue;
                 if (bot.CastAssistSpell(def, target, &squad, enemyCount))
                     return true;
@@ -127,6 +129,10 @@ namespace NorthgateAssist::Strategies
             TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, nearbyCount))
             return;
 
+        if (bot.GetSpec() == AssistSpec::PaladinProtection && me->GetHealthPct() <= 35.0f &&
+            TrySpell(bot, squad, *rotation, AssistSpellKind::HealEmergency, me, nearbyCount))
+            return;
+
         // 2. Aggro control: pick up every enemy that is not on a tank (healer first, then owner, then others)
         std::vector<Unit*> loose = FindLooseEnemies(me, squad, owner, enemies);
         Unit* target = nullptr;
@@ -189,6 +195,7 @@ namespace NorthgateAssist::Strategies
         squad.PruneExpiredHeals();
         auto rotation = GetAssistRotation(bot.GetSpec(), me->GetLevel());
         uint32 enemyCount = static_cast<uint32>(enemies.size());
+        bool holyPaladin = bot.GetSpec() == AssistSpec::PaladinHoly;
 
         // 0. Out-of-combat resurrection & buffs
         if (enemies.empty())
@@ -199,7 +206,7 @@ namespace NorthgateAssist::Strategies
                         if (ally && !ally->IsAlive() && bot.CastAssistSpell(def, ally, &squad, 0))
                             return;
 
-            if (owner && owner->IsAlive() && TrySpell(bot, squad, *rotation, AssistSpellKind::Buff, owner, 0))
+            if (!holyPaladin && owner && owner->IsAlive() && TrySpell(bot, squad, *rotation, AssistSpellKind::Buff, owner, 0))
                 return;
         }
         else if (TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, enemyCount))
@@ -265,12 +272,33 @@ namespace NorthgateAssist::Strategies
             TrySpell(bot, squad, *rotation, AssistSpellKind::HealHot, lowestAlly, enemyCount))
             return;
 
+        if (holyPaladin)
+        {
+            Unit* beacon = owner && owner->IsAlive() ? owner : nullptr;
+            for (Unit* ally : allies)
+                if (ally && ally != me && ally->IsAlive() && me->IsWithinDistInMap(ally, 40.0f) &&
+                    me->IsWithinLOSInMap(ally) && IsTankMember(squad, ally))
+                {
+                    beacon = ally;
+                    break;
+                }
+
+            if (TrySpell(bot, squad, *rotation, AssistSpellKind::Buff, beacon, enemyCount))
+                return;
+        }
+
         // 6. Idle combat GCD -> assist with light DPS & maintain safe ranged position
         if (!enemies.empty())
         {
             if (Unit* target = squad.GetPriorityTarget(owner, me))
             {
-                Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
+                if (holyPaladin && me->GetLevel() < 5)
+                {
+                    if (!me->IsWithinMeleeRange(target))
+                        me->GetMotionMaster()->MoveChase(target);
+                }
+                else
+                    Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
                 TryDamage(bot, squad, *rotation, target, Tactics::CountEnemiesNear(target, enemies, 10.0f));
             }
         }
@@ -291,6 +319,14 @@ namespace NorthgateAssist::Strategies
         // Give stealth openers the first opportunity to land before an interrupt or normal attack.
         if (bot.IsStealthed() && target && TryDamage(bot, squad, *rotation, target, clusterCount, true))
             return;
+
+        if (bot.IsStealthed() && target && melee && bot.GetProfile().dataBacked &&
+            !me->IsWithinMeleeRange(target) && std::ranges::any_of(*rotation, [me](AssistSpellDef const& def)
+            { return def.opener && me->GetLevel() >= def.minLevel; }))
+        {
+            Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
+            return;
+        }
 
         // 1. Self defensive if low HP
         if (TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, nearbyCount))

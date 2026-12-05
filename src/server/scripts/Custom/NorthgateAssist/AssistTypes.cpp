@@ -77,7 +77,7 @@ namespace NorthgateAssist
             {
                 { "target_hp<", C::TargetHp }, { "self_hp<", C::SelfHp }, { "owner_hp<", C::OwnerHp },
                 { "enemies>=", C::Enemies }, { "target_missing_aura=", C::TargetMissingAura },
-                { "self_missing_aura=", C::SelfMissingAura }
+                { "self_missing_aura=", C::SelfMissingAura }, { "self_has_aura=", C::SelfHasAura }
             };
             for (auto const& [prefix, kind] : prefixes)
             {
@@ -97,7 +97,7 @@ namespace NorthgateAssist
                 auto [end, error] = std::from_chars(number.data(), number.data() + number.size(), value);
                 if (error != std::errc{} || end != number.data() + number.size())
                     return std::nullopt;
-                if ((hp && value > 100) || ((kind == C::TargetMissingAura || kind == C::SelfMissingAura) && !value))
+                if ((hp && value > 100) || ((kind == C::TargetMissingAura || kind == C::SelfMissingAura || kind == C::SelfHasAura) && !value))
                     return std::nullopt;
                 return AssistCondition{ kind, value, inclusive };
             }
@@ -316,6 +316,186 @@ namespace NorthgateAssist
                         { 5221, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.9f, false, 5, {}, 5 }
                     }
                 },
+                {
+                    AssistSpec::WarriorArms, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 8,
+                    "arms", "Воин Оружие (Мили-ДД)",
+                    3.5f, 0.95f, 1, 0, 0.0f,
+                    ChrSpecialization::WarriorArms, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 100, K::GapCloser, 20000, 8.0f, 25.0f, 100.0f, 1, 0.75f }, // Charge
+                        { 6552, K::Interrupt, 15000, 0.0f, 5.0f, 100.0f, 1, 1.00f }, // Pummel
+                        { 118038, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Die by the Sword
+                        { 167105, K::DamageSingle, 45000, 0.0f, 5.0f, 100.0f, 1, 1.20f }, // Colossus Smash
+                        { 163201, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.50f }, // Execute
+                        { 772, K::DamageSingle, 4000, 0.0f, 5.0f, 100.0f, 1, 0.65f }, // Rend
+                        { 1680, K::DamageAoe, 5000, 0.0f, 8.0f, 100.0f, 1, 0.75f }, // Whirlwind
+                        { 12294, K::DamageSingle, 6000, 0.0f, 5.0f, 100.0f, 1, 1.30f }, // Mortal Strike
+                        { 7384, K::DamageSingle, 6000, 0.0f, 5.0f, 100.0f, 1, 1.10f }, // Overpower
+                        { 1464, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.85f }, // Slam
+                    },
+                    { { 1464, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true
+                },
+                {
+                    AssistSpec::PaladinHoly, AssistRole::Healer, CREATURE_ENTRY_BASE + 9,
+                    "pal_holy", "Паладин Свет (Хил)",
+                    24.0f, 0.92f, 2, 0, 0.0f,
+                    ChrSpecialization::PaladinHoly, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 633, K::HealEmergency, 420000, 0.0f, 40.0f, 100.0f, 1, 2.40f }, // Lay on Hands
+                        { 498, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Divine Protection
+                        { 4987, K::Dispel, 8000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Cleanse
+                        { 85222, K::HealAoe, 0, 0.0f, 15.0f, 100.0f, 1, 1.10f }, // Light of Dawn
+                        { 85673, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 1.55f }, // Word of Glory
+                        { 20473, K::HealDirect, 7000, 0.0f, 40.0f, 100.0f, 1, 1.15f }, // Holy Shock
+                        { 82326, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 1.20f }, // Holy Light
+                        { 19750, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Flash of Light
+                        { 7328, K::Resurrect, 10000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Redemption
+                        { 53563, K::Buff, 3000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Beacon of Light
+                        { 20271, K::DamageSingle, 9000, 0.0f, 30.0f, 100.0f, 1, 0.85f }, // Judgment
+                    },
+                    { { 35395, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true
+                },
+                {
+                    AssistSpec::PaladinProtection, AssistRole::Tank, CREATURE_ENTRY_BASE + 10,
+                    "pal_prot", "Паладин Защита (Танк)",
+                    3.0f, 1.35f, 2, 0, 0.0f,
+                    ChrSpecialization::PaladinProtection, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 62124, K::Taunt, 8000, 0.0f, 30.0f, 100.0f, 1, 1.00f }, // Hand of Reckoning
+                        { 96231, K::Interrupt, 15000, 0.0f, 5.0f, 100.0f, 1, 1.00f }, // Rebuke
+                        { 86659, K::Defensive, 180000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Guardian of Ancient Kings
+                        { 85673, K::HealEmergency, 0, 0.0f, 0.0f, 100.0f, 1, 1.30f }, // Word of Glory on self
+                        { 31884, K::Cooldown, 120000, 0.0f, 30.0f, 100.0f, 1, 1.00f }, // Avenging Wrath
+                        { 53600, K::DamageAoe, 4500, 0.0f, 5.0f, 100.0f, 1, 1.20f }, // Shield of the Righteous
+                        { 31935, K::DamageSingle, 15000, 0.0f, 30.0f, 100.0f, 1, 1.10f }, // Avenger’s Shield
+                        { 26573, K::DamageAoe, 12000, 0.0f, 8.0f, 100.0f, 1, 0.65f }, // Consecration
+                        { 20271, K::DamageSingle, 9000, 0.0f, 30.0f, 100.0f, 1, 1.05f }, // Judgment
+                        { 53595, K::DamageSingle, 5000, 0.0f, 5.0f, 100.0f, 1, 0.95f }, // Hammer of the Righteous
+                        { 35395, K::DamageSingle, 4500, 0.0f, 5.0f, 100.0f, 1, 0.80f }, // Crusader Strike
+                    },
+                    { { 35395, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true
+                },
+                {
+                    AssistSpec::PaladinRetribution, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 11,
+                    "ret", "Паладин Воздаяние (Мили-ДД)",
+                    3.5f, 1.00f, 2, 0, 0.0f,
+                    ChrSpecialization::PaladinRetribution, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 96231, K::Interrupt, 15000, 0.0f, 5.0f, 100.0f, 1, 1.00f }, // Rebuke
+                        { 343527, K::DamageSingle, 60000, 0.0f, 30.0f, 100.0f, 1, 0.65f }, // Execution Sentence
+                        { 255937, K::DamageAoe, 30000, 0.0f, 10.0f, 100.0f, 1, 1.30f }, // Wake of Ashes
+                        { 53385, K::DamageAoe, 0, 0.0f, 8.0f, 100.0f, 1, 1.10f }, // Divine Storm
+                        { 85256, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.40f }, // Templar’s Verdict
+                        { 184575, K::DamageSingle, 10000, 0.0f, 20.0f, 100.0f, 1, 1.10f }, // Blade of Justice
+                        { 20271, K::DamageSingle, 10000, 0.0f, 30.0f, 100.0f, 1, 1.05f }, // Judgment
+                        { 35395, K::DamageSingle, 4500, 0.0f, 5.0f, 100.0f, 1, 0.90f }, // Crusader Strike
+                    },
+                    { { 35395, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true
+                },
+                {
+                    AssistSpec::MageArcane, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 12,
+                    "arcane", "Маг Тайная магия (РДД)",
+                    26.0f, 0.80f, 8, 0, 0.0f,
+                    ChrSpecialization::MageArcane, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 2139, K::Interrupt, 24000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Counterspell
+                        { 235450, K::Defensive, 25000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Prismatic Barrier
+                        { 365350, K::DamageSingle, 90000, 0.0f, 40.0f, 100.0f, 1, 1.65f }, // Arcane Surge
+                        { 321507, K::DamageSingle, 45000, 0.0f, 40.0f, 100.0f, 1, 0.75f }, // Touch of the Magi
+                        { 1449, K::DamageAoe, 2500, 0.0f, 10.0f, 100.0f, 1, 0.75f }, // Arcane Explosion
+                        { 44425, K::DamageAoe, 0, 0.0f, 40.0f, 100.0f, 1, 1.20f }, // Arcane Barrage on packs
+                        { 44425, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.45f }, // Arcane Barrage
+                        { 1284547, K::DamageSingle, 8000, 0.0f, 40.0f, 100.0f, 1, 1.20f }, // Arcane Missiles (native cast variant of 5143)
+                        { 30451, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Arcane Blast
+                        { 116, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Frostbolt before Arcane Blast
+                    },
+                    { { 116, K::DamageSingle, 0, 0.0f, 40.0f } },
+                    true
+                },
+                {
+                    AssistSpec::MageFire, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 13,
+                    "fire", "Маг Огонь (РДД)",
+                    26.0f, 0.80f, 8, 0, 0.0f,
+                    ChrSpecialization::MageFire, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 2139, K::Interrupt, 24000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Counterspell
+                        { 235313, K::Defensive, 25000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Blazing Barrier
+                        { 190319, K::Cooldown, 90000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Combustion
+                        { 2120, K::DamageAoe, 0, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Flamestrike
+                        { 11366, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.50f }, // Pyroblast
+                        { 108853, K::DamageSingle, 9000, 0.0f, 40.0f, 100.0f, 1, 1.05f }, // Fire Blast
+                        { 2948, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.15f }, // Scorch
+                        { 133, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Fireball
+                        { 116, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Frostbolt before Fireball
+                    },
+                    { { 116, K::DamageSingle, 0, 0.0f, 40.0f } },
+                    true
+                },
+                {
+                    AssistSpec::RogueAssassination, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 14,
+                    "assass", "Разбойник Ликвидация (Мили-ДД)",
+                    3.0f, 0.90f, 4, 1784, 0.0f,
+                    ChrSpecialization::RogueAssassination, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 1766, K::Interrupt, 15000, 0.0f, 5.0f, 100.0f, 1, 1.00f }, // Kick
+                        { 185311, K::Defensive, 30000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Crimson Vial
+                        { 8676, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.25f, true }, // Ambush
+                        { 360194, K::DamageSingle, 120000, 0.0f, 5.0f, 100.0f, 1, 0.75f }, // Deathmark
+                        { 703, K::DamageSingle, 5000, 0.0f, 5.0f, 100.0f, 1, 0.60f }, // Garrote
+                        { 1943, K::DamageSingle, 3000, 0.0f, 5.0f, 100.0f, 1, 0.70f }, // Rupture
+                        { 32645, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.50f }, // Envenom
+                        { 51723, K::DamageAoe, 0, 0.0f, 8.0f, 100.0f, 1, 0.75f }, // Fan of Knives
+                        { 1329, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.05f }, // Mutilate
+                        { 1752, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.90f }, // Sinister Strike before Mutilate
+                    },
+                    { { 1752, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true
+                },
+                {
+                    AssistSpec::RogueOutlaw, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 15,
+                    "outlaw", "Разбойник Головорез (Мили-ДД)",
+                    3.0f, 0.93f, 4, 1784, 0.0f,
+                    ChrSpecialization::RogueOutlaw, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 1766, K::Interrupt, 15000, 0.0f, 5.0f, 100.0f, 1, 1.00f }, // Kick
+                        { 185311, K::Defensive, 30000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Crimson Vial
+                        { 8676, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.25f, true }, // Ambush
+                        { 13750, K::Cooldown, 180000, 0.0f, 20.0f, 100.0f, 1, 1.00f }, // Adrenaline Rush
+                        { 315508, K::Cooldown, 45000, 0.0f, 20.0f, 100.0f, 1, 1.00f }, // Roll the Bones (native cast variant of 1214909)
+                        { 13877, K::DamageAoe, 12000, 0.0f, 8.0f, 100.0f, 1, 0.85f }, // Blade Flurry
+                        { 315341, K::DamageSingle, 45000, 0.0f, 20.0f, 100.0f, 1, 1.40f }, // Between the Eyes
+                        { 2098, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.40f }, // Dispatch
+                        { 185763, K::DamageSingle, 6500, 0.0f, 20.0f, 100.0f, 1, 1.00f }, // Pistol Shot
+                        { 193315, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.00f }, // Sinister Strike
+                        { 1752, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.85f }, // Sinister Strike before Outlaw override
+                    },
+                    { { 1752, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true
+                },
+                {
+                    AssistSpec::PriestShadow, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 16,
+                    "shadow", "Жрец Тьма (РДД)",
+                    26.0f, 0.83f, 5, 0, 0.0f,
+                    ChrSpecialization::PriestShadow, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 15487, K::Interrupt, 45000, 0.0f, 30.0f, 100.0f, 1, 1.00f }, // Silence
+                        { 19236, K::Defensive, 90000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Desperate Prayer
+                        { 10060, K::Cooldown, 120000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Power Infusion
+                        { 32379, K::DamageSingle, 15000, 0.0f, 40.0f, 100.0f, 1, 1.50f }, // Shadow Word: Death
+                        { 34914, K::DamageSingle, 3000, 0.0f, 40.0f, 100.0f, 1, 0.65f }, // Vampiric Touch
+                        { 589, K::DamageSingle, 3000, 0.0f, 40.0f, 100.0f, 1, 0.65f }, // Shadow Word: Pain
+                        { 335467, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.25f }, // Shadow Word: Madness
+                        { 8092, K::DamageSingle, 7500, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Mind Blast
+                        { 15407, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Mind Flay
+                        { 585, K::DamageSingle, 0, 0.0f, 30.0f, 100.0f, 1, 0.90f }, // Smite before Shadowform
+                    },
+                    { { 585, K::DamageSingle, 0, 0.0f, 30.0f } },
+                    true
+                }
             };
             return profiles;
         }
@@ -369,6 +549,13 @@ namespace NorthgateAssist
         for (AssistSpellDef const& spell : profile.starterSpells)
             if (!sSpellMgr->GetSpellInfo(spell.spellId, DIFFICULTY_NONE))
                 return "missing starter spell";
+
+        if (profile.dataBacked)
+        {
+            auto rotations = Rotations.load();
+            if (!rotations || (*rotations)[index].empty())
+                return "missing rotation data";
+        }
 
         return nullptr;
     }
@@ -518,7 +705,8 @@ namespace NorthgateAssist
             }
 
             for (AssistCondition const& condition : def.conditions)
-                if ((condition.kind == AssistConditionKind::TargetMissingAura || condition.kind == AssistConditionKind::SelfMissingAura) &&
+                if ((condition.kind == AssistConditionKind::TargetMissingAura || condition.kind == AssistConditionKind::SelfMissingAura ||
+                    condition.kind == AssistConditionKind::SelfHasAura) &&
                     !sSpellMgr->GetSpellInfo(condition.value, DIFFICULTY_NONE))
                 {
                     TC_LOG_ERROR("sql.sql", "northgate_assist_rotation: unknown aura {} ({}, priority {}, spell {}); keeping current rotations",
@@ -531,7 +719,7 @@ namespace NorthgateAssist
                 return condition.kind == AssistConditionKind::Stealthed;
             });
 
-            // Reuse the companion's tuning for legacy spells. DB rows supply all priority, eligibility and unlock rules.
+            // Profile tuning sets range and budget. DB rows supply priority, eligibility and unlock rules.
             auto legacy = std::ranges::find_if(profile->legacySpells, [&](AssistSpellDef const& old)
             {
                 return old.spellId == spellId && old.kind == *kind && old.opener == def.opener;
@@ -559,12 +747,16 @@ namespace NorthgateAssist
             ++count;
         } while (result->NextRow());
 
+        auto previous = Rotations.load();
         for (AssistSpecProfile const& profile : GetAllSpecProfiles())
-            if ((*rotations)[static_cast<size_t>(profile.spec)].empty())
+        {
+            size_t index = static_cast<size_t>(profile.spec);
+            if ((*rotations)[index].empty() && (!profile.dataBacked || (previous && !(*previous)[index].empty())))
             {
                 TC_LOG_WARN("server.loading", "NorthgateAssist: missing rotation for {}; keeping current rotations", profile.shortName);
                 return;
             }
+        }
 
         Rotations.store(rotations);
         TC_LOG_INFO("server.loading", ">> NorthgateAssist: loaded {} rotation rows", count);

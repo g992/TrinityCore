@@ -99,6 +99,47 @@ namespace NorthgateAssist
         {
             return (spellInfo->GetExplicitTargetMask() & TARGET_FLAG_DEST_LOCATION) != 0;
         }
+
+        bool UsesTargetComboPoints(AssistSpec spec)
+        {
+            return spec == AssistSpec::RogueAssassination || spec == AssistSpec::RogueOutlaw;
+        }
+
+        int32 ResourceChange(uint32 spellId)
+        {
+            switch (spellId)
+            {
+                case 100: return 20; // Charge
+                case 7384: return 10; // Overpower
+                case 1464: case 1680: case 772: case 163201: return -20; // Arms spenders
+                case 12294: return -30; // Mortal Strike
+                case 20271: case 20473: case 35395: case 53595: return 1; // Paladin builders
+                case 184575: return 2; // Blade of Justice
+                case 255937: return 3; // Wake of Ashes
+                case 53600: case 53385: case 85256: case 85673: case 85222: return -3; // Holy Power
+                case 30451: case 1449: return 1; // Arcane Blast and Explosion
+                case 44425: return -4; // Arcane Barrage
+                case 1752: case 193315: case 185763: case 51723: case 703: return 1; // Rogue builders
+                case 8676: case 1329: return 2; // Ambush and Mutilate
+                case 1943: return -3; // Early bleed at three points
+                case 32645: case 2098: case 315341: return -4; // Rogue finishers
+                case 15407: case 34914: case 589: return 8; // Shadow builders
+                case 8092: return 12; // Mind Blast
+                case 335467: return -50; // Shadow Word: Madness
+                default: return 0;
+            }
+        }
+
+        int32 ResourceCap(AssistSpec spec)
+        {
+            switch (spec)
+            {
+                case AssistSpec::WarriorArms:
+                case AssistSpec::PriestShadow: return 100;
+                case AssistSpec::MageArcane: return 4;
+                default: return 5;
+            }
+        }
     }
 
     AssistBotAI::AssistBotAI(Creature* creature)
@@ -112,6 +153,8 @@ namespace NorthgateAssist
         _spec = spec;
         _formationSlot = formationSlot;
         _spellCooldowns.clear();
+        if (UsesTargetComboPoints(_spec))
+            me->SetMaxPower(POWER_COMBO_POINTS, ResourceCap(_spec));
     }
 
     void AssistBotAI::SyncWithOwner(Player* owner)
@@ -172,8 +215,11 @@ namespace NorthgateAssist
         if (!look)
             return;
 
-        if (look->displayId && me->GetDisplayId() != look->displayId)
+        if (look->displayId && me->GetNativeDisplayId() != look->displayId)
+        {
             me->SetDisplayId(look->displayId, true);
+            me->RestoreDisplayId();
+        }
 
         for (uint32 slot = 0; slot < 3; ++slot)
             me->SetVirtualItem(slot, look->items[slot]);
@@ -184,6 +230,12 @@ namespace NorthgateAssist
         _spellCooldowns.clear();
         _gcdTimer = 0;
         _reactionTimer = 200;
+        _classResource = 0;
+        _comboTarget.Clear();
+        _classAction = 0;
+        _classAuraTimer = 0;
+        _pendingUntil = 0;
+        ClearBeacon();
     }
 
     void AssistBotAI::TickCooldowns(uint32 diff)
@@ -192,6 +244,7 @@ namespace NorthgateAssist
         tick(_gcdTimer);
         tick(_avoidTimer);
         tick(_moveTimer);
+        tick(_classAuraTimer);
 
         for (auto itr = _spellCooldowns.begin(); itr != _spellCooldowns.end(); )
         {
@@ -220,6 +273,7 @@ namespace NorthgateAssist
             case AssistConditionKind::Enemies:           return enemyCount >= condition.value;
             case AssistConditionKind::TargetMissingAura: return !target->HasAura(condition.value, me->GetGUID());
             case AssistConditionKind::SelfMissingAura:   return !me->HasAura(condition.value);
+            case AssistConditionKind::SelfHasAura:       return me->HasAura(condition.value);
             case AssistConditionKind::Stealthed:         return _stealthed;
             case AssistConditionKind::InMelee:           return target != me && me->IsWithinMeleeRange(target);
             case AssistConditionKind::Tanking:           return !me->getAttackers().empty();
@@ -317,14 +371,34 @@ namespace NorthgateAssist
         _pendingDamage = pendingDamage;
         _pendingHeal = pendingHeal;
         _pendingUntil = GameTime::GetGameTimeMS() + castTime + 2500; // cast + projectile travel
+        _pendingHealTarget = GetProfile().dataBacked && def.kind != AssistSpellKind::HealAoe ? target->GetGUID() : ObjectGuid::Empty;
 
-        SpellCastResult result = NeedsDestination(spellInfo)
-            ? me->CastSpell(target->GetPosition(), def.spellId, CastSpellExtraArgs(REAL_CAST_FLAGS))
-            : me->CastSpell(target, def.spellId, CastSpellExtraArgs(REAL_CAST_FLAGS));
+        CastSpellExtraArgs args(REAL_CAST_FLAGS);
+        if (GetProfile().dataBacked)
+        {
+            _classAction = def.spellId;
+            if (UsesNativeRage() || (UsesTargetComboPoints(_spec) && me->GetMaxPower(POWER_ENERGY) > 0) ||
+                (_spec == AssistSpec::PaladinHoly && ResourceChange(def.spellId) >= 0 && me->GetMaxPower(POWER_MANA) > 0))
+                args.TriggerFlags &= ~TRIGGERED_IGNORE_POWER_COST;
+            // Hot Streak's player spell modifier cannot shorten a creature's cast time.
+            if (_spec == AssistSpec::MageFire && (def.spellId == 11366 || def.spellId == 2120) && me->HasAura(48108))
+                args.TriggerFlags |= TRIGGERED_CAST_DIRECTLY;
+        }
+
+        CastSpellTargetArg castTarget(target);
+        if (NeedsDestination(spellInfo))
+        {
+            if (!GetProfile().dataBacked || !(spellInfo->GetExplicitTargetMask() & TARGET_FLAG_UNIT_MASK))
+                castTarget = CastSpellTargetArg(target->GetPosition());
+            else
+                castTarget.Targets->SetDst(target->GetPosition());
+        }
+        SpellCastResult result = me->CastSpell(castTarget, def.spellId, args);
 
         if (result != SPELL_CAST_OK)
         {
             _pendingUntil = 0;
+            _classAction = 0;
             return false;
         }
         return true;
@@ -337,10 +411,30 @@ namespace NorthgateAssist
 
         if (_pendingUntil && GameTime::GetGameTimeMS() <= _pendingUntil && _pendingDamage)
         {
-            // Main spell hit gets the full balanced amount, triggered sub-hits (Rampage, Penance bolts...) half of it
             bool mainHit = spellInfo && spellInfo->Id == _pendingSpellId;
-            damage = static_cast<int32>(mainHit ? _pendingDamage : std::max<uint32>(1, _pendingDamage / 2));
-            return;
+            if (mainHit || !GetProfile().dataBacked)
+            {
+                damage = static_cast<int32>(mainHit ? _pendingDamage : std::max<uint32>(1, _pendingDamage / 2));
+                return;
+            }
+
+            // These native child hits split the parent's per-target amount.
+            if (spellInfo && _pendingSpellId == 1329 && (spellInfo->Id == 5374 || spellInfo->Id == 27576))
+            {
+                damage = static_cast<int32>(std::max<uint32>(1, _pendingDamage / 2));
+                return;
+            }
+            if (spellInfo && _pendingSpellId == 1680 &&
+                (spellInfo->Id == 199658 || spellInfo->Id == 199850 || spellInfo->Id == 411547))
+            {
+                damage = static_cast<int32>(std::max<uint32>(1, _pendingDamage / 3));
+                return;
+            }
+            if (spellInfo && _pendingSpellId == 1284547 && spellInfo->Id == 1284548)
+            {
+                damage = static_cast<int32>(std::max<uint32>(1, _pendingDamage / 5));
+                return;
+            }
         }
 
         // Untracked damage (procs, leftovers) is clamped so it can never dominate
@@ -367,7 +461,8 @@ namespace NorthgateAssist
         if (_scripted || gain == 0)
             return;
 
-        if (_pendingUntil && GameTime::GetGameTimeMS() <= _pendingUntil && _pendingHeal)
+        if (_pendingUntil && GameTime::GetGameTimeMS() <= _pendingUntil && _pendingHeal &&
+            (!_pendingHealTarget || (receiver && receiver->GetGUID() == _pendingHealTarget)))
         {
             gain = _pendingHeal;
             return;
@@ -419,6 +514,8 @@ namespace NorthgateAssist
             return;
 
         uint32 spellId = GetProfile().stealthSpell ? GetProfile().stealthSpell : SPELL_GENERIC_COMPANION_STEALTH;
+        if (UsesTargetComboPoints(_spec) && me->GetLevel() < 3)
+            spellId = SPELL_GENERIC_COMPANION_STEALTH;
         if (!me->AddAura(spellId, me) && spellId != SPELL_GENERIC_COMPANION_STEALTH)
             me->AddAura(SPELL_GENERIC_COMPANION_STEALTH, me);
 
@@ -437,6 +534,9 @@ namespace NorthgateAssist
     // Returns true when the bot must stay hidden this tick (no combat actions)
     bool AssistBotAI::UpdateStealth(Player* owner, bool ownerEngaged)
     {
+        if (GetProfile().dataBacked && _stealthed && !me->HasStealthAura())
+            _stealthed = false;
+
         bool ownerHidden = owner->HasStealthAura() || owner->HasInvisibilityAura();
 
         if (ownerHidden && !ownerEngaged)
@@ -460,6 +560,107 @@ namespace NorthgateAssist
         return false;
     }
 
+    bool AssistBotAI::CanUseResource(uint32 spellId, Unit const* target)
+    {
+        if (UsesNativeRage())
+            return true;
+
+        if (UsesTargetComboPoints(_spec))
+        {
+            if (me->IsValidAttackTarget(target) && _comboTarget != target->GetGUID())
+            {
+                _comboTarget = target->GetGUID();
+                _classResource = 0;
+            }
+            // Creature spells can read native combo points for finisher durations.
+            me->SetPower(POWER_COMBO_POINTS, _classResource);
+        }
+        return _classResource + ResourceChange(spellId) >= 0;
+    }
+
+    bool AssistBotAI::UsesNativeRage() const
+    {
+        return _spec == AssistSpec::WarriorArms && me->GetMaxPower(POWER_RAGE) > 0;
+    }
+
+    void AssistBotAI::OnSpellCast(SpellInfo const* spell)
+    {
+        if (_classAction != spell->Id)
+            return;
+
+        _classAction = 0;
+        int32 change = ResourceChange(spell->Id);
+        if (!UsesNativeRage())
+        {
+            if (change < 0 && UsesTargetComboPoints(_spec))
+                _classResource = 0;
+            else
+                _classResource = std::clamp(_classResource + change, 0, ResourceCap(_spec));
+        }
+
+        if (_spec == AssistSpec::MageFire && (spell->Id == 11366 || spell->Id == 2120))
+            me->RemoveAurasDueToSpell(48108);
+        if (_spec == AssistSpec::MageArcane && spell->Id == 1284547)
+            me->RemoveAuraFromStack(263725, me->GetGUID());
+    }
+
+    void AssistBotAI::OnSpellFailed(SpellInfo const* spell)
+    {
+        if (_classAction != spell->Id)
+            return;
+        _classAction = 0;
+        _pendingUntil = 0;
+        _spellCooldowns[spell->Id] = 1000;
+    }
+
+    void AssistBotAI::DamageDealt(Unit* /*victim*/, uint32& damage, DamageEffectType type)
+    {
+        if (_spec == AssistSpec::WarriorArms && type == DIRECT_DAMAGE && damage && !UsesNativeRage())
+            _classResource = std::min(ResourceCap(_spec), _classResource + 8);
+    }
+
+    void AssistBotAI::ClearBeacon()
+    {
+        if (!_beaconTarget.IsEmpty() && me->FindMap())
+            if (Unit* beacon = ObjectAccessor::GetUnit(*me, _beaconTarget))
+                beacon->RemoveAurasDueToSpell(53563, me->GetGUID());
+        _beaconTarget.Clear();
+    }
+
+    void AssistBotAI::MaintainClassAuras()
+    {
+        if (_classAuraTimer || _stealthed)
+            return;
+        _classAuraTimer = 3000;
+
+        uint8 level = me->GetLevel();
+        auto ensure = [&](uint32 spellId, uint8 unlock)
+        {
+            if (level >= unlock && !me->HasAura(spellId, me->GetGUID()))
+                me->CastSpell(me, spellId, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        };
+        switch (_spec)
+        {
+            case AssistSpec::WarriorArms: ensure(386164, 10); break; // Battle Stance
+            case AssistSpec::PaladinHoly:
+                if (!_beaconTarget.IsEmpty())
+                {
+                    Unit* beacon = ObjectAccessor::GetUnit(*me, _beaconTarget);
+                    if (!beacon || !beacon->IsAlive() || !me->IsWithinDistInMap(beacon, 40.0f))
+                        ClearBeacon();
+                }
+                [[fallthrough]];
+            case AssistSpec::PaladinProtection:
+            case AssistSpec::PaladinRetribution: ensure(465, 10); break; // Devotion Aura
+            case AssistSpec::MageArcane: ensure(79684, 10); break; // Clearcasting passive
+            case AssistSpec::MageFire: ensure(44448, 15); break; // Heating Up / Hot Streak passive
+            case AssistSpec::RogueAssassination: ensure(2823, 15); break; // Deadly Poison
+            case AssistSpec::RogueOutlaw: ensure(315584, 10); break; // Instant Poison
+            case AssistSpec::PriestShadow: ensure(232698, 10); break;
+            default: break;
+        }
+    }
+
     bool AssistBotAI::CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad, uint32 enemyCount)
     {
         if (!target || IsOnGcd() || me->GetLevel() < def.minLevel || _spellCooldowns.contains(def.spellId))
@@ -478,6 +679,10 @@ namespace NorthgateAssist
             return false;
 
         SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(def.spellId, DIFFICULTY_NONE);
+        bool dataBacked = GetProfile().dataBacked;
+        if (dataBacked && (!spellInfo || !CanUseResource(def.spellId, target)))
+            return false;
+
         AssistConfig const& cfg = AssistManager::Instance().GetConfig();
         CastSpellExtraArgs utilityArgs(TRIGGERED_FULL_MASK);
         bool melee = def.maxRange <= 8.0f;
@@ -499,11 +704,24 @@ namespace NorthgateAssist
         float actionBudget = actionGcd == baseGcd ? 1.0f :
             static_cast<float>(std::max(actionFloor, actionGcd)) / std::max(actionFloor, baseGcd);
 
+        auto cast = [&](Unit* recipient, uint32 damage = 0, uint32 heal = 0)
+        {
+            if (TryRealCast(def, spellInfo, recipient, damage, heal))
+                return true;
+            _spellCooldowns[def.spellId] = 1000;
+            return false;
+        };
+
         switch (def.kind)
         {
             case AssistSpellKind::Taunt:
             {
-                if (spellInfo)
+                if (dataBacked)
+                {
+                    if (!cast(target))
+                        return false;
+                }
+                else if (spellInfo)
                     me->CastSpell(target, def.spellId, utilityArgs);
                 if (target->CanHaveThreatList())
                 {
@@ -516,6 +734,12 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::Interrupt:
             {
+                if (dataBacked)
+                {
+                    if (!cast(target))
+                        return false;
+                    break;
+                }
                 if (spellInfo)
                     me->CastSpell(target, def.spellId, utilityArgs);
                 target->InterruptNonMeleeSpells(false);
@@ -523,6 +747,12 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::Dispel:
             {
+                if (dataBacked)
+                {
+                    if (!cast(target))
+                        return false;
+                    break;
+                }
                 PlaySpellVisual(spellInfo, target, false);
                 for (auto const& [sid, aurApp] : target->GetAppliedAuras())
                 {
@@ -542,6 +772,12 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::Resurrect:
             {
+                if (dataBacked && target->IsPlayer())
+                {
+                    if (!cast(target))
+                        return false;
+                    break;
+                }
                 PlaySpellVisual(spellInfo, target, false);
                 if (Creature* deadBot = target->ToCreature())
                 {
@@ -555,8 +791,14 @@ namespace NorthgateAssist
             case AssistSpellKind::HealHot:
             {
                 uint32 amount = EstimateHealAmount(def, target, actionBudget);
+                if (dataBacked && !cast(target, 0, amount))
+                    return false;
+
                 if (squad)
                     squad->RegisterIncomingHeal(target->GetGUID(), me->GetGUID(), amount, actionGcd + (spellInfo ? spellInfo->CalcCastTime() : 0));
+
+                if (dataBacked)
+                    break;
 
                 bool realHeal = spellInfo && HasDirectHealEffect(spellInfo);
                 bool cast = TryRealCast(def, spellInfo, target, 0, realHeal ? amount : 0);
@@ -571,6 +813,12 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::HealAoe:
             {
+                if (dataBacked)
+                {
+                    if (!cast(target, 0, EstimateHealAmount(def, target, actionBudget)))
+                        return false;
+                    break;
+                }
                 // Animation from the real cast (its own heals are clamped as untracked), amounts from the loop below
                 if (!TryRealCast(def, spellInfo, target, 0, 0))
                     PlaySpellVisual(spellInfo, target, false);
@@ -587,6 +835,12 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::Defensive:
             {
+                if (dataBacked)
+                {
+                    if (!cast(me))
+                        return false;
+                    break;
+                }
                 if (spellInfo)
                     me->CastSpell(me, def.spellId, utilityArgs);
                 // Scripted part of the defensive: a modest self-heal so it matters at any gear level
@@ -599,19 +853,37 @@ namespace NorthgateAssist
             case AssistSpellKind::Buff:
             case AssistSpellKind::Cooldown:
             {
+                if (dataBacked)
+                {
+                    if (!cast(def.kind == AssistSpellKind::Cooldown ? me : target))
+                        return false;
+                    if (def.spellId == 53563 && _beaconTarget != target->GetGUID())
+                    {
+                        ClearBeacon();
+                        _beaconTarget = target->GetGUID();
+                    }
+                    break;
+                }
                 if (spellInfo)
                     me->CastSpell(def.kind == AssistSpellKind::Cooldown ? static_cast<Unit*>(me) : target, def.spellId, utilityArgs);
                 break;
             }
             case AssistSpellKind::GapCloser:
             {
-                if (!TryRealCast(def, spellInfo, target, EstimateDamageAmount(def, actionBudget), 0))
+                uint32 amount = EstimateDamageAmount(def, actionBudget);
+                if (!(dataBacked ? cast(target, amount) : TryRealCast(def, spellInfo, target, amount, 0)))
                     return false;
                 break;
             }
             case AssistSpellKind::DamageSingle:
             {
                 uint32 amount = EstimateDamageAmount(def, actionBudget);
+                if (dataBacked)
+                {
+                    if (!cast(target, HasDirectDamageEffect(spellInfo) ? amount : 0))
+                        return false;
+                    break;
+                }
                 if (spellInfo && HasDirectDamageEffect(spellInfo) && TryRealCast(def, spellInfo, target, amount, 0))
                     ApplyAtonement(amount, squad);
                 else
@@ -626,6 +898,12 @@ namespace NorthgateAssist
             case AssistSpellKind::DamageAoe:
             {
                 uint32 amount = EstimateDamageAmount(def, actionBudget);
+                if (dataBacked)
+                {
+                    if (!cast(target, HasDirectDamageEffect(spellInfo) ? amount : 0))
+                        return false;
+                    break;
+                }
                 if (spellInfo && HasDirectDamageEffect(spellInfo) && TryRealCast(def, spellInfo, target, amount, 0))
                 {
                     ApplyAtonement(amount, squad);
@@ -670,11 +948,13 @@ namespace NorthgateAssist
 
     void AssistBotAI::JustDied(Unit* /*killer*/)
     {
+        ClearBeacon();
         RemoveFromOwnerVirtualParty();
     }
 
     void AssistBotAI::OnDespawn()
     {
+        ClearBeacon();
         RemoveFromOwnerVirtualParty();
     }
 
@@ -742,9 +1022,18 @@ namespace NorthgateAssist
             return;
         }
 
+        if (GetProfile().dataBacked)
+            MaintainClassAuras();
+
         // 4. Out of combat: healers can res/buff, everyone else maintains formation
         if (enemies.empty())
         {
+            if (UsesTargetComboPoints(_spec) && !_comboTarget.IsEmpty())
+            {
+                _comboTarget.Clear();
+                _classResource = 0;
+                me->SetPower(POWER_COMBO_POINTS, 0);
+            }
             if (me->IsInCombat())
                 me->CombatStop(true);
 

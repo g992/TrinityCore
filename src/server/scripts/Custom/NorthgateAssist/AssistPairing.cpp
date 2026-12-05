@@ -130,10 +130,12 @@ namespace NorthgateAssist
                 return std::nullopt;
 
             PairingRule const& rule = itr->second;
+            AssistSpec chosen = rule.companion;
             if (rule.knownSpellCompanion && player->HasSpell(rule.knownSpell))
-                return rule.knownSpellCompanion;
+                chosen = *rule.knownSpellCompanion;
 
-            return rule.companion;
+            AssistSpecProfile const& profile = GetSpecProfile(chosen);
+            return profile.dataBacked && GetSpecProfileIssue(profile) ? std::nullopt : std::optional{ chosen };
         };
 
         if (specId)

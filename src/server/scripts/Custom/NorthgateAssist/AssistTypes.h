@@ -44,6 +44,15 @@ namespace NorthgateAssist
         PriestDiscipline   = 5, // Heals through damage (Atonement)
         RogueSubtlety      = 6, // Stealth companion
         DruidFeral         = 7, // Stealth companion (cat form)
+        WarriorArms        = 8,
+        PaladinHoly        = 9,
+        PaladinProtection  = 10,
+        PaladinRetribution = 11,
+        MageArcane         = 12,
+        MageFire           = 13,
+        RogueAssassination = 14,
+        RogueOutlaw        = 15,
+        PriestShadow       = 16,
 
         Count
     };
@@ -74,6 +83,7 @@ namespace NorthgateAssist
         Enemies,
         TargetMissingAura,
         SelfMissingAura,
+        SelfHasAura,
         Stealthed,
         InMelee,
         Tanking
@@ -140,6 +150,7 @@ namespace NorthgateAssist
         AssistFormPolicy formPolicy;
         std::vector<AssistSpellDef> legacySpells; // Existing per-action tuning
         std::vector<AssistSpellDef> starterSpells;
+        bool dataBacked = false; // Data-backed profiles use real casts and are advertised only with rotation data
     };
 
     struct AssistConfig

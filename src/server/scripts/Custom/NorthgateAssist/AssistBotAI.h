@@ -51,6 +51,9 @@ namespace NorthgateAssist
         // ScriptedAI overrides
         void Reset() override;
         void UpdateAI(uint32 diff) override;
+        void OnSpellCast(SpellInfo const* spell) override;
+        void OnSpellFailed(SpellInfo const* spell) override;
+        void DamageDealt(Unit* victim, uint32& damage, DamageEffectType type) override;
         void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType type, SpellInfo const* spellInfo) override;
         void ModifyHealDone(Unit const* receiver, uint32& amount) override;
         void JustDied(Unit* killer) override;
@@ -64,6 +67,10 @@ namespace NorthgateAssist
         void EnterStealth();
         void LeaveStealth();
         bool MeetsCondition(AssistCondition const& condition, Unit const* target, uint32 enemyCount) const;
+        bool CanUseResource(uint32 spellId, Unit const* target);
+        bool UsesNativeRage() const;
+        void MaintainClassAuras();
+        void ClearBeacon();
 
         void PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee);
         bool TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal);
@@ -94,6 +101,14 @@ namespace NorthgateAssist
         uint32 _pendingDamage = 0;
         uint32 _pendingHeal = 0;
         uint32 _pendingUntil = 0;
+        ObjectGuid _pendingHealTarget;
+
+        // One class resource per Stage 2 profile. Rogue points belong to _comboTarget.
+        int32 _classResource = 0;
+        ObjectGuid _comboTarget;
+        uint32 _classAction = 0;
+        uint32 _classAuraTimer = 0;
+        ObjectGuid _beaconTarget;
 
         std::unordered_map<uint32, uint32> _spellCooldowns;
     };
