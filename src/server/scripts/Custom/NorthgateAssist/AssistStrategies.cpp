@@ -15,47 +15,62 @@ namespace NorthgateAssist::Strategies
 {
     namespace
     {
-        // Gap closers (Charge, Heroic Throw, Shadowstep): only when the target is out of melee and inside the spell range
-        bool TryGapCloser(AssistBotAI& bot, AssistSquad& squad, Unit* target)
+        bool TrySpell(AssistBotAI& bot, AssistSquad& squad, std::vector<AssistSpellDef> const& rotation,
+            AssistSpellKind kind, Unit* target, uint32 enemyCount)
         {
-            Creature* me = bot.GetBot();
             if (!target)
                 return false;
 
-            float dist = me->GetDistance(target);
-            if (dist < 8.0f)
-                return false;
-
-            for (AssistSpellDef const& def : bot.GetProfile().spells)
+            for (AssistSpellDef const& def : rotation)
             {
-                if (def.kind != AssistSpellKind::GapCloser || !bot.IsSpellReady(def.spellId))
+                if (def.kind != kind)
                     continue;
-                if (dist < def.minRange || dist > def.maxRange)
+                if ((kind == AssistSpellKind::Buff || kind == AssistSpellKind::HealHot) && target->HasAura(def.spellId))
                     continue;
-                if (bot.CastAssistSpell(def, target, &squad))
+                if (bot.CastAssistSpell(def, target, &squad, enemyCount))
                     return true;
             }
             return false;
         }
 
-        // Offensive cooldowns (Avatar, Recklessness, Icy Veins...) used when the fight is worth it
-        bool TryCooldown(AssistBotAI& bot, AssistSquad& squad, Unit* target, uint32 enemyCount)
+        // Gap closers are only used when the target is out of melee.
+        bool TryGapCloser(AssistBotAI& bot, AssistSquad& squad, std::vector<AssistSpellDef> const& rotation, Unit* target, uint32 enemyCount)
         {
-            Creature* me = bot.GetBot();
-            if (!target || (target->GetHealthPct() < 35.0f && enemyCount < 2))
-                return false;
+            return target && bot.GetBot()->GetDistance(target) >= 8.0f &&
+                TrySpell(bot, squad, rotation, AssistSpellKind::GapCloser, target, enemyCount);
+        }
 
-            for (AssistSpellDef const& def : bot.GetProfile().spells)
+        // Offensive cooldowns (Avatar, Recklessness, Icy Veins...) used when the fight is worth it
+        bool TryCooldown(AssistBotAI& bot, AssistSquad& squad, std::vector<AssistSpellDef> const& rotation, Unit* target, uint32 enemyCount)
+        {
+            return (target->GetHealthPct() >= 35.0f || enemyCount >= 2) &&
+                TrySpell(bot, squad, rotation, AssistSpellKind::Cooldown, target, enemyCount);
+        }
+
+        bool TryDamage(AssistBotAI& bot, AssistSquad& squad, std::vector<AssistSpellDef> const& rotation,
+            Unit* target, uint32 enemyCount, bool openersOnly = false)
+        {
+            for (AssistSpellDef const& def : rotation)
             {
-                if (def.kind != AssistSpellKind::Cooldown || !bot.IsSpellReady(def.spellId))
+                if (def.kind != AssistSpellKind::DamageSingle && def.kind != AssistSpellKind::DamageAoe)
                     continue;
-                if (enemyCount < def.minTargets)
+                if (openersOnly && !def.opener)
                     continue;
-                if (def.maxRange > 0.0f && !me->IsWithinDistInMap(target, def.maxRange))
-                    continue;
-                if (bot.CastAssistSpell(def, me, &squad))
+                if (bot.CastAssistSpell(def, target, &squad, enemyCount))
                     return true;
             }
+            return false;
+        }
+
+        using FindUtilityTarget = Unit* (*)(Creature const*, std::vector<Unit*> const&, float);
+
+        bool TryUtility(AssistBotAI& bot, AssistSquad& squad, std::vector<AssistSpellDef> const& rotation, AssistSpellKind kind,
+            std::vector<Unit*> const& candidates, uint32 enemyCount, FindUtilityTarget findTarget)
+        {
+            for (AssistSpellDef const& def : rotation)
+                if (def.kind == kind)
+                    if (bot.CastAssistSpell(def, findTarget(bot.GetBot(), candidates, def.maxRange), &squad, enemyCount))
+                        return true;
             return false;
         }
 
@@ -104,51 +119,34 @@ namespace NorthgateAssist::Strategies
         AssistMember const* selfMember = squad.FindMember(me->GetGUID());
         bool isMainTank = !selfMember || selfMember->isMainTank;
 
-        uint32 attackersOnMe = 0;
-        for (Unit* enemy : enemies)
-            if (enemy && enemy->GetVictim() == me)
-                ++attackersOnMe;
+        auto rotation = GetAssistRotation(bot.GetSpec());
+        uint32 nearbyCount = Tactics::CountEnemiesNear(me, enemies, 8.0f);
 
         // 1. Defensives: Last Stand / Shield Wall when low, Ignore Pain / Shield Block kept up while tanking
-        float selfHp = me->GetHealthPct();
-        if (attackersOnMe > 0 || selfHp < 50.0f)
-        {
-            if (AssistSpellDef const* defSpell = bot.FindReadySpell(AssistSpellKind::Defensive, selfHp))
-            {
-                if (bot.CastAssistSpell(*defSpell, me, &squad))
-                    return;
-            }
-        }
+        if ((!me->getAttackers().empty() || me->GetHealthPct() < 50.0f) &&
+            TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, nearbyCount))
+            return;
 
         // 2. Aggro control: pick up every enemy that is not on a tank (healer first, then owner, then others)
         std::vector<Unit*> loose = FindLooseEnemies(me, squad, owner, enemies);
         Unit* target = nullptr;
         if (!loose.empty())
         {
-            if (AssistSpellDef const* taunt = bot.FindReadySpell(AssistSpellKind::Taunt))
-            {
-                for (Unit* enemy : loose)
-                {
-                    if (me->IsWithinDistInMap(enemy, taunt->maxRange) && bot.CastAssistSpell(*taunt, enemy, &squad))
-                        return;
-                }
-            }
+            for (AssistSpellDef const& def : *rotation)
+                if (def.kind == AssistSpellKind::Taunt)
+                    for (Unit* enemy : loose)
+                        if (bot.CastAssistSpell(def, enemy, &squad, nearbyCount))
+                            return;
 
             // Taunt on cooldown: run to the loose enemy and hit it (tank damage carries extra threat)
             target = loose.front();
-            if (TryGapCloser(bot, squad, target))
+            if (TryGapCloser(bot, squad, *rotation, target, nearbyCount))
                 return;
         }
 
         // 3. Interrupt dangerous casts
-        if (AssistSpellDef const* kick = bot.FindReadySpell(AssistSpellKind::Interrupt))
-        {
-            if (Unit* caster = Tactics::FindInterruptibleTarget(me, enemies, kick->maxRange))
-            {
-                if (bot.CastAssistSpell(*kick, caster, &squad))
-                    return;
-            }
-        }
+        if (TryUtility(bot, squad, *rotation, AssistSpellKind::Interrupt, enemies, nearbyCount, Tactics::FindInterruptibleTarget))
+            return;
 
         // 4. Target selection: off-tank takes adds the main tank does not hold; main tank holds the priority target
         if (!target && !isMainTank && enemies.size() > 1)
@@ -172,27 +170,14 @@ namespace NorthgateAssist::Strategies
         me->Attack(target, true);
         Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
 
-        if (TryGapCloser(bot, squad, target))
+        if (TryGapCloser(bot, squad, *rotation, target, nearbyCount))
             return;
 
         // 5. Offensive cooldowns (Avatar, Demoralizing Shout on packs)
-        uint32 nearbyCount = Tactics::CountEnemiesNear(me, enemies, 8.0f);
-        if (TryCooldown(bot, squad, target, nearbyCount))
+        if (TryCooldown(bot, squad, *rotation, target, nearbyCount))
             return;
 
-        // 6. AoE threat when 2+ enemies are around us (Thunder Clap, Revenge)
-        if (nearbyCount >= 2)
-        {
-            if (AssistSpellDef const* aoe = bot.FindReadySpell(AssistSpellKind::DamageAoe, 100.0f, nearbyCount))
-            {
-                if (bot.CastAssistSpell(*aoe, target, &squad))
-                    return;
-            }
-        }
-
-        // 7. Single target rotation: Shield Slam > Execute > Thunder Clap > Revenge > Devastate
-        if (AssistSpellDef const* st = bot.FindReadySpell(AssistSpellKind::DamageSingle, target->GetHealthPct()))
-            bot.CastAssistSpell(*st, target, &squad);
+        TryDamage(bot, squad, *rotation, target, nearbyCount);
     }
 
     void ExecuteHealerStrategy(AssistBotAI& bot, AssistSquad& squad, Player* owner, std::vector<Unit*> const& allies, std::vector<Unit*> const& enemies)
@@ -202,31 +187,23 @@ namespace NorthgateAssist::Strategies
             return;
 
         squad.PruneExpiredHeals();
+        auto rotation = GetAssistRotation(bot.GetSpec());
+        uint32 enemyCount = static_cast<uint32>(enemies.size());
 
         // 0. Out-of-combat resurrection & buffs
         if (enemies.empty())
         {
-            if (AssistSpellDef const* res = bot.FindReadySpell(AssistSpellKind::Resurrect))
-            {
-                for (Unit* ally : allies)
-                {
-                    if (ally && !ally->IsAlive() && me->IsWithinDistInMap(ally, res->maxRange))
-                    {
-                        if (bot.CastAssistSpell(*res, ally, &squad))
+            for (AssistSpellDef const& def : *rotation)
+                if (def.kind == AssistSpellKind::Resurrect)
+                    for (Unit* ally : allies)
+                        if (ally && !ally->IsAlive() && bot.CastAssistSpell(def, ally, &squad, 0))
                             return;
-                    }
-                }
-            }
 
-            if (AssistSpellDef const* buff = bot.FindReadySpell(AssistSpellKind::Buff))
-            {
-                if (owner && owner->IsAlive() && !owner->HasAura(buff->spellId) && me->IsWithinDistInMap(owner, buff->maxRange))
-                {
-                    if (bot.CastAssistSpell(*buff, owner, &squad))
-                        return;
-                }
-            }
+            if (owner && owner->IsAlive() && TrySpell(bot, squad, *rotation, AssistSpellKind::Buff, owner, 0))
+                return;
         }
+        else if (TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, enemyCount))
+            return;
 
         AssistMember const* selfMember = squad.FindMember(me->GetGUID());
         bool preferTank = selfMember && selfMember->isTankHealer && squad.GetMode() == AssistMode::Raid;
@@ -265,55 +242,28 @@ namespace NorthgateAssist::Strategies
             }
         }
 
-        // 1. Emergency heal (< 40%)
-        if (lowestAlly && lowestAlly->GetHealthPct() < 40.0f)
-        {
-            if (AssistSpellDef const* emerg = bot.FindReadySpell(AssistSpellKind::HealEmergency, lowestAlly->GetHealthPct()))
-            {
-                if (bot.CastAssistSpell(*emerg, lowestAlly, &squad))
-                    return;
-            }
-        }
+        // 1. Emergency heal
+        if (lowestAlly && lowestAlly->GetHealthPct() < 40.0f &&
+            TrySpell(bot, squad, *rotation, AssistSpellKind::HealEmergency, lowestAlly, enemyCount))
+            return;
 
         // 2. Dispel harmful magic/disease/poison/curse
-        if (AssistSpellDef const* dispel = bot.FindReadySpell(AssistSpellKind::Dispel))
-        {
-            if (Unit* dispTarget = Tactics::FindDispellableAlly(me, allies, dispel->maxRange))
-            {
-                if (bot.CastAssistSpell(*dispel, dispTarget, &squad))
-                    return;
-            }
-        }
+        if (TryUtility(bot, squad, *rotation, AssistSpellKind::Dispel, allies, enemyCount, Tactics::FindDispellableAlly))
+            return;
 
         // 3. AoE heal if 3+ allies are injured
-        if (injuredCount >= 3 && lowestAlly)
-        {
-            if (AssistSpellDef const* aoeHeal = bot.FindReadySpell(AssistSpellKind::HealAoe, 80.0f, injuredCount))
-            {
-                if (bot.CastAssistSpell(*aoeHeal, lowestAlly, &squad))
-                    return;
-            }
-        }
+        if (injuredCount >= 3 && TrySpell(bot, squad, *rotation, AssistSpellKind::HealAoe, lowestAlly, enemyCount))
+            return;
 
         // 4. Direct heal (< 85%)
-        if (lowestAlly && lowestAlly->GetHealthPct() < 85.0f)
-        {
-            if (AssistSpellDef const* direct = bot.FindReadySpell(AssistSpellKind::HealDirect, lowestAlly->GetHealthPct()))
-            {
-                if (bot.CastAssistSpell(*direct, lowestAlly, &squad))
-                    return;
-            }
-        }
+        if (lowestAlly && lowestAlly->GetHealthPct() < 85.0f &&
+            TrySpell(bot, squad, *rotation, AssistSpellKind::HealDirect, lowestAlly, enemyCount))
+            return;
 
         // 5. HoT maintenance on owner or injured ally (< 95%)
-        if (lowestAlly && lowestAlly->GetHealthPct() < 95.0f)
-        {
-            if (AssistSpellDef const* hot = bot.FindReadySpell(AssistSpellKind::HealHot, lowestAlly->GetHealthPct()))
-            {
-                if (!lowestAlly->HasAura(hot->spellId) && bot.CastAssistSpell(*hot, lowestAlly, &squad))
-                    return;
-            }
-        }
+        if (lowestAlly && lowestAlly->GetHealthPct() < 95.0f &&
+            TrySpell(bot, squad, *rotation, AssistSpellKind::HealHot, lowestAlly, enemyCount))
+            return;
 
         // 6. Idle combat GCD -> assist with light DPS & maintain safe ranged position
         if (!enemies.empty())
@@ -321,8 +271,7 @@ namespace NorthgateAssist::Strategies
             if (Unit* target = squad.GetPriorityTarget(owner, me))
             {
                 Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
-                if (AssistSpellDef const* nuke = bot.FindReadySpell(AssistSpellKind::DamageSingle, target->GetHealthPct()))
-                    bot.CastAssistSpell(*nuke, target, &squad);
+                TryDamage(bot, squad, *rotation, target, Tactics::CountEnemiesNear(target, enemies, 10.0f));
             }
         }
     }
@@ -333,53 +282,39 @@ namespace NorthgateAssist::Strategies
         if (!me || enemies.empty())
             return;
 
+        auto rotation = GetAssistRotation(bot.GetSpec());
+        Unit* target = squad.GetPriorityTarget(owner, me);
+        bool melee = bot.GetProfile().role == AssistRole::MeleeDps;
+        uint32 nearbyCount = Tactics::CountEnemiesNear(me, enemies, 8.0f);
+        uint32 clusterCount = melee ? nearbyCount : Tactics::CountEnemiesNear(target, enemies, 10.0f);
+
+        // Give stealth openers the first opportunity to land before an interrupt or normal attack.
+        if (bot.IsStealthed() && target && TryDamage(bot, squad, *rotation, target, clusterCount, true))
+            return;
+
         // 1. Self defensive if low HP
-        if (AssistSpellDef const* defSpell = bot.FindReadySpell(AssistSpellKind::Defensive, me->GetHealthPct()))
-        {
-            if (bot.CastAssistSpell(*defSpell, me, &squad))
-                return;
-        }
+        if (TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, nearbyCount))
+            return;
 
         // 2. Interrupt priority casts
-        if (AssistSpellDef const* kick = bot.FindReadySpell(AssistSpellKind::Interrupt))
-        {
-            if (Unit* caster = Tactics::FindInterruptibleTarget(me, enemies, kick->maxRange))
-            {
-                if (bot.CastAssistSpell(*kick, caster, &squad))
-                    return;
-            }
-        }
+        if (TryUtility(bot, squad, *rotation, AssistSpellKind::Interrupt, enemies, nearbyCount, Tactics::FindInterruptibleTarget))
+            return;
 
-        // 3. Pick priority target & position properly
-        Unit* target = squad.GetPriorityTarget(owner, me);
         if (!target)
             return;
 
-        if (bot.GetProfile().role == AssistRole::MeleeDps)
+        if (melee)
         {
             me->Attack(target, true);
-            if (TryGapCloser(bot, squad, target))
+            if (TryGapCloser(bot, squad, *rotation, target, clusterCount))
                 return;
         }
 
         Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
 
-        if (TryCooldown(bot, squad, target, Tactics::CountEnemiesNear(target, enemies, 10.0f)))
+        if (TryCooldown(bot, squad, *rotation, target, clusterCount))
             return;
 
-        // 4. AoE rotation on 3+ clustered enemies
-        uint32 clusterCount = Tactics::CountEnemiesNear(target, enemies, 10.0f);
-        if (clusterCount >= 3)
-        {
-            if (AssistSpellDef const* aoe = bot.FindReadySpell(AssistSpellKind::DamageAoe, 100.0f, clusterCount))
-            {
-                if (bot.CastAssistSpell(*aoe, target, &squad))
-                    return;
-            }
-        }
-
-        // 5. Single-target rotation (includes execute spells with low hpThresholdPct)
-        if (AssistSpellDef const* st = bot.FindReadySpell(AssistSpellKind::DamageSingle, target->GetHealthPct()))
-            bot.CastAssistSpell(*st, target, &squad);
+        TryDamage(bot, squad, *rotation, target, clusterCount);
     }
 }

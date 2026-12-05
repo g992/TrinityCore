@@ -36,8 +36,6 @@ namespace NorthgateAssist
     AssistSquad::~AssistSquad()
     {
         DismissAll();
-        if (Player* owner = ObjectAccessor::FindConnectedPlayer(_ownerGuid))
-            ClearVirtualParty(owner);
     }
 
     void AssistSquad::SetMode(AssistMode mode)
@@ -144,13 +142,17 @@ namespace NorthgateAssist
                 continue;
 
             // Time is up: remove the corpse and bring a fresh bot next to the owner
-            if (bot)
+            if (bot && bot->IsInWorld())
+            {
+                ClearVirtualParty(owner);
                 bot->DespawnOrUnsummon();
+            }
 
             TempSummon* summon = SummonBot(owner, member.spec, member.formationSlot);
             if (!summon)
                 continue;
 
+            ClearVirtualParty(owner);
             member.guid = summon->GetGUID();
             member.respawnAt = 0;
             if (auto* botAI = dynamic_cast<AssistBotAI*>(summon->AI()))
@@ -164,14 +166,13 @@ namespace NorthgateAssist
 
     void AssistSquad::DismissAll()
     {
-        Player* owner = ObjectAccessor::FindPlayer(_ownerGuid);
-        for (AssistMember const& member : _members)
+        Player* owner = ObjectAccessor::FindConnectedPlayer(_ownerGuid);
+        ClearVirtualParty(owner);
+        if (Map* map = owner ? owner->FindMap() : nullptr)
         {
-            if (owner)
-            {
-                if (Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid))
+            for (AssistMember const& member : _members)
+                if (Creature* bot = map->GetCreature(member.guid))
                     bot->DespawnOrUnsummon();
-            }
         }
         _members.clear();
         _incomingHeals.clear();
@@ -183,25 +184,28 @@ namespace NorthgateAssist
     {
         DismissAll();
         AddBot(owner, spec);
+        UpdateVirtualParty(owner);
     }
 
     bool AssistSquad::DismissBot(ObjectGuid botGuid)
     {
-        Player* owner = ObjectAccessor::FindPlayer(_ownerGuid);
         auto itr = std::find_if(_members.begin(), _members.end(),
             [&](AssistMember const& m) { return m.guid == botGuid; });
         if (itr == _members.end())
             return false;
 
-        if (owner)
+        Player* owner = ObjectAccessor::FindConnectedPlayer(_ownerGuid);
+        ClearVirtualParty(owner);
+        if (Map* map = owner ? owner->FindMap() : nullptr)
         {
-            if (Creature* bot = ObjectAccessor::GetCreature(*owner, itr->guid))
+            if (Creature* bot = map->GetCreature(itr->guid))
                 bot->DespawnOrUnsummon();
         }
 
         _members.erase(itr);
         RebalanceRoles();
         _partyDirty = true;
+        UpdateVirtualParty(owner);
         return true;
     }
 
@@ -272,6 +276,7 @@ namespace NorthgateAssist
 
         for (AssistSpec spec : specs)
             AddBot(owner, spec);
+        UpdateVirtualParty(owner);
     }
 
     void AssistSquad::RecallToOwner(Player* owner)
@@ -617,6 +622,16 @@ namespace NorthgateAssist
 
         ProcessRespawns(owner);
         CleanupInvalidMembers(owner);
+        UpdateVirtualParty(owner);
+
+        if (pushAddonState)
+            SendAddonState(owner);
+    }
+
+    void AssistSquad::UpdateVirtualParty(Player* owner)
+    {
+        if (!owner || !owner->IsInWorld())
+            return;
 
         AssistConfig const& cfg = AssistManager::Instance().GetConfig();
         bool wantVirtualParty = cfg.virtualParty && !_members.empty() && !owner->GetGroup();
@@ -626,20 +641,13 @@ namespace NorthgateAssist
             // A real group's update (or its destruction) overrides ours on the client: resend when needed
             if (_partyDirty || !_virtualPartyActive)
                 SendVirtualParty(owner);
-            SendVirtualMemberStates(owner);
+            if (_virtualPartyActive)
+                SendVirtualMemberStates(owner);
         }
-        else if (_virtualPartyActive)
-        {
-            if (owner->GetGroup())
-                _virtualPartyActive = false; // real group already replaced our roster on the client
-            else
-                ClearVirtualParty(owner);
-        }
+        else
+            ClearVirtualParty(owner);
 
         _partyDirty = false;
-
-        if (pushAddonState)
-            SendAddonState(owner);
     }
 
     void AssistSquad::SendVirtualParty(Player* owner)
@@ -672,7 +680,7 @@ namespace NorthgateAssist
         for (AssistMember const& member : _members)
         {
             Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
-            if (!bot)
+            if (!bot || !bot->IsInWorld())
                 continue;
 
             AssistSpecProfile const& profile = GetSpecProfile(member.spec);
@@ -685,6 +693,12 @@ namespace NorthgateAssist
             info.Subgroup = isRaid ? static_cast<uint8>(index / MAX_GROUP_SIZE) : 0;
             info.RolesAssigned = RoleToLfgRole(member.role);
             ++index;
+        }
+
+        if (partyUpdate.PlayerList.size() == 1)
+        {
+            ClearVirtualParty(owner);
+            return;
         }
 
         // No LootSettings: the client prints a loot-threshold notice every time it receives them
@@ -702,7 +716,7 @@ namespace NorthgateAssist
         for (AssistMember const& member : _members)
         {
             Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
-            if (!bot)
+            if (!bot || !bot->IsInWorld())
                 continue;
 
             WorldPackets::Party::PartyMemberFullState state;

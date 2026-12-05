@@ -204,28 +204,26 @@ namespace NorthgateAssist
         }
     }
 
-    bool AssistBotAI::IsSpellReady(uint32 spellId) const
+    bool AssistBotAI::MeetsCondition(AssistCondition const& condition, Unit const* target, uint32 enemyCount) const
     {
-        return _spellCooldowns.find(spellId) == _spellCooldowns.end();
-    }
-
-    AssistSpellDef const* AssistBotAI::FindReadySpell(AssistSpellKind kind, float targetHpPct, uint32 enemyCount) const
-    {
-        for (AssistSpellDef const& def : GetProfile().spells)
+        auto belowThreshold = [&](Unit const* unit)
         {
-            if (def.kind != kind)
-                continue;
-            if (def.opener && !_stealthed)
-                continue;
-            if (!IsSpellReady(def.spellId))
-                continue;
-            if (targetHpPct > def.hpThresholdPct)
-                continue;
-            if (enemyCount < def.minTargets)
-                continue;
-            return &def;
+            float threshold = static_cast<float>(condition.value);
+            return unit && (condition.inclusive ? unit->GetHealthPct() <= threshold : unit->GetHealthPct() < threshold);
+        };
+        switch (condition.kind)
+        {
+            case AssistConditionKind::TargetHp:          return belowThreshold(target);
+            case AssistConditionKind::SelfHp:            return belowThreshold(me);
+            case AssistConditionKind::OwnerHp:           return belowThreshold(ObjectAccessor::FindPlayer(_ownerGuid));
+            case AssistConditionKind::Enemies:           return enemyCount >= condition.value;
+            case AssistConditionKind::TargetMissingAura: return !target->HasAura(condition.value, me->GetGUID());
+            case AssistConditionKind::SelfMissingAura:   return !me->HasAura(condition.value);
+            case AssistConditionKind::Stealthed:         return _stealthed;
+            case AssistConditionKind::InMelee:           return target != me && me->IsWithinMeleeRange(target);
+            case AssistConditionKind::Tanking:           return !me->getAttackers().empty();
         }
-        return nullptr;
+        return false;
     }
 
     uint32 AssistBotAI::EstimateHealAmount(AssistSpellDef const& def, Unit const* target) const
@@ -442,15 +440,21 @@ namespace NorthgateAssist
         return false;
     }
 
-    bool AssistBotAI::CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad)
+    bool AssistBotAI::CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad, uint32 enemyCount)
     {
-        if (!me || !target || IsOnGcd() || !IsSpellReady(def.spellId))
+        if (!target || IsOnGcd() || me->GetLevel() < def.minLevel || _spellCooldowns.contains(def.spellId))
             return false;
 
-        if (def.maxRange > 0.0f && target != me && !me->IsWithinDistInMap(target, def.maxRange))
+        if ((def.opener && !_stealthed) || target->GetHealthPct() > def.hpThresholdPct ||
+            (def.kind != AssistSpellKind::HealAoe && def.minTargets > 1 && enemyCount < def.minTargets))
             return false;
 
-        if (target != me && !me->IsWithinLOSInMap(target))
+        if (target != me && ((def.maxRange > 0.0f && !me->IsWithinDistInMap(target, def.maxRange)) ||
+            (def.kind == AssistSpellKind::GapCloser && me->GetDistance(target) < def.minRange) || !me->IsWithinLOSInMap(target)))
+            return false;
+
+        if (!std::ranges::all_of(def.conditions, [&](AssistCondition const& condition)
+            { return MeetsCondition(condition, target, enemyCount); }))
             return false;
 
         SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(def.spellId, DIFFICULTY_NONE);
@@ -625,6 +629,23 @@ namespace NorthgateAssist
         return true;
     }
 
+    void AssistBotAI::ClearOwnerVirtualParty()
+    {
+        if (AssistSquad* squad = AssistManager::Instance().GetSquad(_ownerGuid))
+            if (squad->FindMember(me->GetGUID()))
+                squad->ClearVirtualParty(ObjectAccessor::FindConnectedPlayer(_ownerGuid));
+    }
+
+    void AssistBotAI::CorpseRemoved(uint32& /*respawnDelay*/)
+    {
+        ClearOwnerVirtualParty();
+    }
+
+    void AssistBotAI::OnDespawn()
+    {
+        ClearOwnerVirtualParty();
+    }
+
     void AssistBotAI::UpdateAI(uint32 diff)
     {
         TickCooldowns(diff);
@@ -642,8 +663,9 @@ namespace NorthgateAssist
         _reactionTimer = std::max<uint32>(100, cfg.reactionMs);
 
         Player* owner = ObjectAccessor::FindPlayer(_ownerGuid);
-        if (!owner || !owner->IsInWorld() || owner->GetMapId() != me->GetMapId())
+        if (!owner || !me->IsInMap(owner))
         {
+            ClearOwnerVirtualParty();
             me->DespawnOrUnsummon();
             return;
         }

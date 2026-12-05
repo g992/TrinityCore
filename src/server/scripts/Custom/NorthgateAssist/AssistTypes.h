@@ -6,6 +6,7 @@
 #define NORTHGATE_ASSIST_TYPES_H
 
 #include "Define.h"
+#include <memory>
 #include "ObjectGuid.h"
 #include <array>
 #include <optional>
@@ -64,6 +65,26 @@ namespace NorthgateAssist
         GapCloser   // closes distance to the target (Charge, Shadowstep, ...)
     };
 
+    enum class AssistConditionKind : uint8
+    {
+        TargetHp,
+        SelfHp,
+        OwnerHp,
+        Enemies,
+        TargetMissingAura,
+        SelfMissingAura,
+        Stealthed,
+        InMelee,
+        Tanking
+    };
+
+    struct AssistCondition
+    {
+        AssistConditionKind kind;
+        uint32 value = 0;
+        bool inclusive = false; // For HP comparisons
+    };
+
     struct AssistSpellDef
     {
         uint32 spellId        = 0;
@@ -75,6 +96,8 @@ namespace NorthgateAssist
         uint8 minTargets      = 1;      // Used for AoE
         float powerMultiplier = 1.0f;   // Relative strength of the ability (1.0 = average GCD ability)
         bool opener           = false;  // Only usable while the bot is stealthed (Ambush, Ravage, ...)
+        uint8 minLevel        = 1;
+        std::vector<AssistCondition> conditions = {};
     };
 
     struct AssistSpecProfile
@@ -89,7 +112,7 @@ namespace NorthgateAssist
         uint8 unitClass;            // Classes enum, shown in party frames
         uint32 stealthSpell;        // Own stealth aura (0 = use generic companion stealth)
         float atonementPct;         // Share of damage dealt that heals the most injured ally (Discipline)
-        std::vector<AssistSpellDef> spells;
+        std::vector<AssistSpellDef> fallbackSpells;
     };
 
     struct AssistConfig
@@ -112,6 +135,8 @@ namespace NorthgateAssist
 
     AssistSpecProfile const& GetSpecProfile(AssistSpec spec);
     std::vector<AssistSpecProfile> const& GetAllSpecProfiles();
+    void LoadAssistRotations();
+    std::shared_ptr<std::vector<AssistSpellDef> const> GetAssistRotation(AssistSpec spec);
     std::optional<AssistSpec> ParseSpecOrRole(std::string_view token);
     char const* RoleToString(AssistRole role);
     char const* ModeToString(AssistMode mode);

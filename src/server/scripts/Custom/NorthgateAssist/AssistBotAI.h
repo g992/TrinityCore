@@ -34,11 +34,9 @@ namespace NorthgateAssist
         ObjectGuid GetOwnerGuid() const { return _ownerGuid; }
 
         bool IsOnGcd() const { return _gcdTimer > 0; }
-        bool IsSpellReady(uint32 spellId) const;
         bool IsStealthed() const { return _stealthed; }
-        AssistSpellDef const* FindReadySpell(AssistSpellKind kind, float targetHpPct = 100.0f, uint32 enemyCount = 1) const;
 
-        bool CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad = nullptr);
+        bool CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad, uint32 enemyCount);
 
         // Threat helper for tanks: roughly what one GCD of damage is worth
         uint32 ComputeBasePower() const { return static_cast<uint32>(_abilityDamage); }
@@ -52,13 +50,17 @@ namespace NorthgateAssist
         // ScriptedAI overrides
         void Reset() override;
         void UpdateAI(uint32 diff) override;
+        void CorpseRemoved(uint32& respawnDelay) override;
+        void OnDespawn() override;
         void MoveInLineOfSight(Unit* /*who*/) override { } // Never auto-aggro passively
 
     private:
+        void ClearOwnerVirtualParty();
         void TickCooldowns(uint32 diff);
         bool UpdateStealth(Player* owner, bool ownerEngaged);
         void EnterStealth();
         void LeaveStealth();
+        bool MeetsCondition(AssistCondition const& condition, Unit const* target, uint32 enemyCount) const;
 
         void PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee);
         bool TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal);

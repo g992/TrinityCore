@@ -4,6 +4,7 @@
 
 #include "AssistManager.h"
 #include "AssistPairing.h"
+#include "Chat.h"
 #include "Creature.h"
 #include "ObjectAccessor.h"
 #include "Config.h"
@@ -12,6 +13,10 @@
 #include "Map.h"
 #include "Player.h"
 #include "ScriptMgr.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
+#include "StringFormat.h"
+#include "WorldSession.h"
 
 namespace NorthgateAssist
 {
@@ -43,6 +48,7 @@ namespace NorthgateAssist
 
         AssistPairing::Instance().LoadPairings();
         AssistPairing::Instance().LoadAppearances();
+        LoadAssistRotations();
     }
 
     AssistSquad* AssistManager::GetSquad(ObjectGuid ownerGuid)
@@ -75,7 +81,8 @@ namespace NorthgateAssist
 
     void AssistManager::RemoveSquad(ObjectGuid ownerGuid)
     {
-        _squads.erase(ownerGuid);
+        // DismissAll can invoke bot despawn callbacks that look up their squad.
+        (void)_squads.extract(ownerGuid);
     }
 
     uint32 AssistManager::SpawnDungeonParty(Player* owner)
@@ -131,6 +138,7 @@ namespace NorthgateAssist
             if (squad->AddBot(owner, spec))
                 ++spawned;
         }
+        squad->UpdateVirtualParty(owner);
         return spawned;
     }
 
@@ -180,6 +188,7 @@ namespace NorthgateAssist
             if (squad->AddBot(owner, spec))
                 ++spawned;
         }
+        squad->UpdateVirtualParty(owner);
         return spawned;
     }
 
@@ -203,7 +212,9 @@ namespace NorthgateAssist
             return nullptr;
 
         squad->SetMode(AssistMode::Slave);
-        return squad->AddBot(owner, AssistPairing::Instance().ResolveCompanion(owner));
+        Creature* companion = squad->AddBot(owner, AssistPairing::Instance().ResolveCompanion(owner));
+        squad->UpdateVirtualParty(owner);
+        return companion;
     }
 
     void AssistManager::Update(uint32 diff)
@@ -287,12 +298,52 @@ namespace NorthgateAssist
         EnsureWorldCompanion(player);
     }
 
-    void AssistManager::OnPlayerLevelChanged(Player* player)
+    void AssistManager::OnPlayerLevelChanged(Player* player, uint8 oldLevel)
     {
         if (!player)
             return;
-        if (AssistSquad* squad = GetSquad(player->GetGUID()))
-            squad->SyncAllWithOwner(player);
+
+        AssistSquad* squad = GetSquad(player->GetGUID());
+        if (!squad)
+            return;
+
+        squad->SyncAllWithOwner(player);
+        uint8 newLevel = player->GetLevel();
+        if (newLevel <= oldLevel || !player->GetSession())
+            return;
+
+        LocaleConstant locale = player->GetSession()->GetSessionDbcLocale();
+        ChatHandler chat(player->GetSession());
+        for (AssistMember const& member : squad->GetMembers())
+        {
+            auto rotation = GetAssistRotation(member.spec);
+            std::unordered_set<uint32> learned;
+            // A spell may have several priority rows, such as a stealth opener and a normal attack.
+            for (AssistSpellDef const& def : *rotation)
+                if (def.minLevel <= oldLevel)
+                    learned.insert(def.spellId);
+
+            Creature const* bot = ObjectAccessor::GetCreature(*player, member.guid);
+            std::string companionName = bot ? bot->GetName() : GetSpecProfile(member.spec).displayName;
+            for (AssistSpellDef const& def : *rotation)
+            {
+                if (def.minLevel > newLevel || !learned.insert(def.spellId).second)
+                    continue;
+
+                SpellInfo const* info = sSpellMgr->GetSpellInfo(def.spellId, DIFFICULTY_NONE);
+                if (!info || !info->SpellName)
+                    continue;
+
+                char const* name = info->SpellName->Str[locale];
+                if (!name || !*name)
+                    name = info->SpellName->Str[DEFAULT_LOCALE];
+                if (!name || !*name)
+                    continue;
+
+                chat.SendSysMessage(Trinity::StringFormat("[Спутники] {} освоил: {}", companionName, name));
+                SendAssistAddonMessage(player, Trinity::StringFormat("U\t{}\t{}", def.spellId, name));
+            }
+        }
     }
 
     void AssistManager::OnPlayerRepop(Player* player)

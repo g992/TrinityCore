@@ -84,6 +84,7 @@ namespace NorthgateAssist
 
         // Client presentation: bots in the owner's party frames + state for the NorthgateAssist addon
         void UpdateClientState(Player* owner, bool pushAddonState);
+        void UpdateVirtualParty(Player* owner);
         void ClearVirtualParty(Player* owner);
         void MarkDirty() { _partyDirty = true; }
 

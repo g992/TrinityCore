@@ -44,7 +44,7 @@ namespace NorthgateAssist
         void OnPlayerLogin(Player* player);
         void OnPlayerLogout(Player* player);
         void OnPlayerMapChanged(Player* player);
-        void OnPlayerLevelChanged(Player* player);
+        void OnPlayerLevelChanged(Player* player, uint8 oldLevel);
         void OnPlayerRepop(Player* player);
 
     private:

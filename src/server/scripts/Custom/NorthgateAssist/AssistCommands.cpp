@@ -61,9 +61,9 @@ namespace
             AssistManager::Instance().OnPlayerMapChanged(player);
         }
 
-        void OnLevelChanged(Player* player, uint8 /*oldLevel*/) override
+        void OnLevelChanged(Player* player, uint8 oldLevel) override
         {
-            AssistManager::Instance().OnPlayerLevelChanged(player);
+            AssistManager::Instance().OnPlayerLevelChanged(player, oldLevel);
         }
 
         void OnPlayerRepop(Player* player) override
@@ -187,7 +187,7 @@ namespace
                 return true;
             }
 
-            handler->PSendSysMessage("Призван ассистент: {} (режим: {}, всего в отряде: {}).",
+            handler->PSendSysMessage("Призван ассистент: %s (режим: %s, всего в отряде: %zu).",
                 SpecToString(*spec), ModeToString(squad->GetMode()), squad->GetMemberCount());
             return true;
         }
@@ -206,7 +206,7 @@ namespace
             }
 
             AssistSquad* squad = AssistManager::Instance().GetSquad(player->GetGUID());
-            handler->PSendSysMessage("Собрана группа из {} ассистентов под вашу роль (режим: {}).",
+            handler->PSendSysMessage("Собрана группа из %u ассистентов под вашу роль (режим: %s).",
                 count, squad ? ModeToString(squad->GetMode()) : "Slave");
             return true;
         }
@@ -230,7 +230,7 @@ namespace
                 return true;
             }
 
-            handler->PSendSysMessage("Собран рейд из {} ассистентов (целевой размер: {}, режим: Raid).", count, size);
+            handler->PSendSysMessage("Собран рейд из %u ассистентов (целевой размер: %u, режим: Raid).", count, uint32(size));
             return true;
         }
 
@@ -251,7 +251,7 @@ namespace
             {
                 if (squad->DismissBot(selected->GetGUID()))
                 {
-                    handler->PSendSysMessage("Выбранный ассистент распущен. Осталось в отряде: {}.", squad->GetMemberCount());
+                    handler->PSendSysMessage("Выбранный ассистент распущен. Осталось в отряде: %zu.", squad->GetMemberCount());
                     return true;
                 }
             }
@@ -290,7 +290,7 @@ namespace
 
             AssistSquad* squad = AssistManager::Instance().GetOrCreateSquad(player);
             squad->SetMode(mode);
-            handler->PSendSysMessage("Режим отряда переключён на: {}.", ModeToString(mode));
+            handler->PSendSysMessage("Режим отряда переключён на: %s.", ModeToString(mode));
             return true;
         }
 
@@ -319,7 +319,7 @@ namespace
 
             squad->SetStaying(false);
             squad->SetForcedTarget(target->GetGUID());
-            handler->PSendSysMessage("Отряд атакует цель: {}.", target->GetName());
+            handler->PSendSysMessage("Отряд атакует цель: %s.", target->GetName().c_str());
             return true;
         }
 
@@ -374,7 +374,7 @@ namespace
             }
 
             squad->CleanupInvalidMembers(player);
-            handler->PSendSysMessage("=== NorthgateAssist | Режим: {} | Состав: {} ===",
+            handler->PSendSysMessage("=== NorthgateAssist | Режим: %s | Состав: %zu ===",
                 ModeToString(squad->GetMode()), squad->GetMemberCount());
 
             for (AssistMember const& member : squad->GetMembers())
@@ -387,7 +387,7 @@ namespace
                     hpPct = bot->GetHealthPct();
                 }
 
-                handler->PSendSysMessage(" - [{}] {} | HP: {:.0f}%{}",
+                handler->PSendSysMessage(" - [%s] %s | HP: %.0f%%%s",
                     RoleToString(member.role),
                     SpecToString(member.spec),
                     hpPct,
@@ -427,7 +427,7 @@ namespace
                 squad->ReplaceAll(player, finalSpec);
             }
 
-            handler->PSendSysMessage("Спутник: {}{}.", SpecToString(finalSpec), spec ? "" : " (автоподбор под ваш спек)");
+            handler->PSendSysMessage("Спутник: %s%s.", SpecToString(finalSpec), spec ? "" : " (автоподбор под ваш спек)");
             if (!AssistManager::Instance().IsOpenWorld(player))
                 handler->SendSysMessage("Выбор сохранён и применится в открытом мире. В подземелье/рейде используйте .assist add / .assist party.");
             return true;
@@ -444,12 +444,12 @@ namespace
             Player* player = handler->GetPlayer();
             handler->SendSysMessage("Доступные спутники (.assist swap <код>):");
             for (AssistSpecProfile const& profile : GetAllSpecProfiles())
-                handler->PSendSysMessage(" - {} : {}", profile.shortName, profile.displayName);
+                handler->PSendSysMessage(" - %s : %s", profile.shortName, profile.displayName);
 
             if (player)
             {
                 CompanionChoice choice = AssistPairing::Instance().GetChoice(player->GetGUID());
-                handler->PSendSysMessage("По умолчанию для вашего спека: {}. Текущий выбор: {}{}.",
+                handler->PSendSysMessage("По умолчанию для вашего спека: %s. Текущий выбор: %s%s.",
                     SpecToString(AssistPairing::Instance().ResolveDefault(player)),
                     choice.spec ? SpecToString(*choice.spec) : "авто",
                     choice.disabled ? " (спутник выключен)" : "");
