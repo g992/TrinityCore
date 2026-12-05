@@ -26771,11 +26771,15 @@ void Player::SetPartyType(GroupCategory category, uint8 type)
 
 void Player::ResetGroupUpdateSequenceIfNeeded(Group const* group)
 {
-    GroupCategory category = group->GetGroupCategory();
+    ResetGroupUpdateSequenceIfNeeded(group->GetGroupCategory(), group->GetGUID());
+}
+
+void Player::ResetGroupUpdateSequenceIfNeeded(GroupCategory category, ObjectGuid groupGuid)
+{
     // Rejoining the last group should not reset the sequence
-    if (m_groupUpdateSequences[category].GroupGuid != group->GetGUID())
+    if (m_groupUpdateSequences[category].GroupGuid != groupGuid)
     {
-        m_groupUpdateSequences[category].GroupGuid = group->GetGUID();
+        m_groupUpdateSequences[category].GroupGuid = groupGuid;
         m_groupUpdateSequences[category].UpdateSequenceNumber = 1;
     }
 }

@@ -17,6 +17,7 @@
 #include "ScriptMgr.h"
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <string>
 #include "StringFormat.h"
 
@@ -75,9 +76,11 @@ namespace
     AssistBotAI* GetAssistAI(Unit* unit)
     {
         Creature* creature = unit ? unit->ToCreature() : nullptr;
-        if (!creature || creature->GetEntry() < CREATURE_ENTRY_BASE || creature->GetEntry() >= CREATURE_ENTRY_BASE + 100)
+        if (!creature)
             return nullptr;
-        return dynamic_cast<AssistBotAI*>(creature->AI());
+
+        AssistBotAI* ai = dynamic_cast<AssistBotAI*>(creature->AI());
+        return ai && !ai->GetOwnerGuid().IsEmpty() ? ai : nullptr;
     }
 
     // Replaces the numbers of real spell casts by balanced amounts and gives tanks their threat
@@ -106,12 +109,19 @@ namespace
 
         void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
         {
-            // Tank stance: every point of tank damage is worth 4x threat
-            if (!damage || !victim || !victim->CanHaveThreatList())
+            if (!damage)
                 return;
-            if (AssistBotAI* ai = GetAssistAI(attacker))
-                if (ai->IsTank())
-                    victim->GetThreatManager().AddThreat(attacker, static_cast<float>(damage) * 3.0f, nullptr, true, true);
+            AssistBotAI* ai = GetAssistAI(attacker);
+            if (!ai)
+                return;
+
+            float modifier = ai->GetPassiveModifiers().damageDone;
+            if (modifier != 1.0f)
+                damage = static_cast<uint32>(std::clamp<double>(damage * static_cast<double>(modifier), 1.0, std::numeric_limits<uint32>::max()));
+
+            // Tank stance: every point of tank damage is worth 4x threat.
+            if (ai->IsTank() && victim && victim->CanHaveThreatList())
+                victim->GetThreatManager().AddThreat(attacker, static_cast<float>(damage) * 3.0f, nullptr, true, true);
         }
     };
 
@@ -183,7 +193,11 @@ namespace
             Creature* bot = squad->AddBot(player, *spec);
             if (!bot)
             {
-                handler->SendSysMessage("Не удалось призвать ассистента: достигнут лимит отряда (в открытом мире 1 спутник, используйте .assist swap) или нет creature_template 950000-950007 в БД.");
+                AssistSpecProfile const& profile = GetSpecProfile(*spec);
+                if (char const* issue = GetSpecProfileIssue(profile))
+                    handler->PSendSysMessage("NorthgateAssist: %s (creature_template %u): %s.", profile.shortName, profile.creatureEntry, issue);
+                else
+                    handler->SendSysMessage("Не удалось призвать ассистента. Проверьте лимит отряда или используйте .assist swap.");
                 return true;
             }
 
@@ -201,7 +215,7 @@ namespace
             uint32 count = AssistManager::Instance().SpawnDungeonParty(player);
             if (count == 0)
             {
-                handler->SendSysMessage("Не удалось собрать группу ассистентов. Проверьте наличие шаблонов 950000-950007 в таблице creature_template.");
+                handler->SendSysMessage("Не удалось собрать группу ассистентов. Проверьте шаблоны через .assist specs.");
                 return true;
             }
 
@@ -226,7 +240,7 @@ namespace
             uint32 count = AssistManager::Instance().SpawnRaidTeam(player, size);
             if (count == 0)
             {
-                handler->SendSysMessage("Не удалось собрать рейд ассистентов. Проверьте наличие шаблонов 950000-950007 в БД.");
+                handler->SendSysMessage("Не удалось собрать рейд ассистентов. Проверьте шаблоны через .assist specs.");
                 return true;
             }
 
@@ -417,8 +431,15 @@ namespace
                 }
             }
 
+            AssistSpec finalSpec = spec.value_or(AssistPairing::Instance().ResolveDefault(player));
+            AssistSpecProfile const& profile = GetSpecProfile(finalSpec);
+            if (char const* issue = GetSpecProfileIssue(profile))
+            {
+                handler->PSendSysMessage("NorthgateAssist: %s (creature_template %u): %s.", profile.shortName, profile.creatureEntry, issue);
+                return true;
+            }
+
             AssistPairing::Instance().SetChoice(player, spec);
-            AssistSpec finalSpec = AssistPairing::Instance().ResolveCompanion(player);
 
             AssistSquad* squad = AssistManager::Instance().GetOrCreateSquad(player);
             if (AssistManager::Instance().IsOpenWorld(player))
@@ -444,7 +465,12 @@ namespace
             Player* player = handler->GetPlayer();
             handler->SendSysMessage("Доступные спутники (.assist swap <код>):");
             for (AssistSpecProfile const& profile : GetAllSpecProfiles())
-                handler->PSendSysMessage(" - %s : %s", profile.shortName, profile.displayName);
+            {
+                if (char const* issue = GetSpecProfileIssue(profile))
+                    handler->PSendSysMessage(" - %s (%u): %s", profile.shortName, profile.creatureEntry, issue);
+                else
+                    handler->PSendSysMessage(" - %s : %s", profile.shortName, profile.displayName);
+            }
 
             if (player)
             {
@@ -466,14 +492,7 @@ namespace
 
             AssistManager::Instance().SubscribeUi(player->GetGUID());
 
-            for (AssistSpecProfile const& profile : GetAllSpecProfiles())
-                SendAssistAddonMessage(player, Trinity::StringFormat("L\t{}\t{}\t{}", profile.shortName, RoleToString(profile.role), profile.displayName));
-
-            CompanionChoice choice = AssistPairing::Instance().GetChoice(player->GetGUID());
-            SendAssistAddonMessage(player, Trinity::StringFormat("C\t{}\t{}\t{}",
-                choice.spec ? GetSpecProfile(*choice.spec).shortName : "auto",
-                GetSpecProfile(AssistPairing::Instance().ResolveDefault(player)).shortName,
-                choice.disabled ? 1 : 0));
+            AssistManager::Instance().SendUiCatalog(player);
 
             if (AssistSquad* squad = AssistManager::Instance().GetSquad(player->GetGUID()))
                 squad->MarkDirty();
@@ -483,7 +502,7 @@ namespace
         static bool HandleAssistReload(ChatHandler* handler)
         {
             AssistManager::Instance().LoadConfig();
-            handler->SendSysMessage("NorthgateAssist: конфиг и таблица northgate_assist_pairing перезагружены.");
+            handler->SendSysMessage("NorthgateAssist: конфиг перечитан. Результаты загрузки таблиц в журнале сервера.");
             return true;
         }
     };

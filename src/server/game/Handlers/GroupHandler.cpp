@@ -577,6 +577,9 @@ void WorldSession::HandleRequestPartyMemberStatsOpcode(WorldPackets::Party::Requ
 {
     for (ObjectGuid const& target : packet.Targets)
     {
+        if (!target.IsPlayer())
+            continue;
+
         WorldPackets::Party::PartyMemberFullState partyMemberStats;
         Player* player = ObjectAccessor::FindConnectedPlayer(target);
         if (!player || !GetPlayer()->IsInSameRaidWith(player))

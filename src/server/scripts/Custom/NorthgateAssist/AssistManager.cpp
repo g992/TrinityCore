@@ -34,7 +34,7 @@ namespace NorthgateAssist
         _config.healthScale    = sConfigMgr->GetFloatDefault("NorthgateAssist.HealthScale", 1.00f);
         _config.maxWorldBots   = sConfigMgr->GetIntDefault("NorthgateAssist.MaxWorldBots", 1);
         _config.autoWorldCompanion = sConfigMgr->GetBoolDefault("NorthgateAssist.AutoWorldCompanion", true);
-        _config.virtualParty   = sConfigMgr->GetBoolDefault("NorthgateAssist.VirtualParty", true);
+        _config.virtualParty   = sConfigMgr->GetBoolDefault("NorthgateAssist.VirtualParty", false);
         _config.soloKillSeconds = sConfigMgr->GetFloatDefault("NorthgateAssist.SoloKillSeconds", 22.0f);
         _config.stateUpdateMs  = sConfigMgr->GetIntDefault("NorthgateAssist.StateUpdateMs", 1000);
         _config.respawnSeconds = sConfigMgr->GetIntDefault("NorthgateAssist.RespawnSeconds", 90);
@@ -49,6 +49,38 @@ namespace NorthgateAssist
         AssistPairing::Instance().LoadPairings();
         AssistPairing::Instance().LoadAppearances();
         LoadAssistRotations();
+        LoadAssistPassives();
+
+        for (AssistSpecProfile const& profile : GetAllSpecProfiles())
+            if (char const* issue = GetSpecProfileIssue(profile))
+                TC_LOG_ERROR("server.loading", "NorthgateAssist: {} (creature_template {}): {}", profile.shortName, profile.creatureEntry, issue);
+
+        for (ObjectGuid guid : _uiSubscribers)
+            if (Player* player = ObjectAccessor::FindConnectedPlayer(guid))
+                SendUiCatalog(player);
+    }
+
+    void AssistManager::SendUiCatalog(Player* player) const
+    {
+        SendAssistAddonMessage(player, "LB");
+        for (AssistSpecProfile const& profile : GetAllSpecProfiles())
+        {
+            if (GetSpecProfileIssue(profile))
+                continue;
+            std::string message = Trinity::StringFormat("L\t{}\t{}\t{}\t{}\t{}", profile.shortName, RoleToString(profile.role),
+                profile.displayName, profile.unitClass, static_cast<uint32>(profile.specialization));
+            if (message.size() <= 255)
+                SendAssistAddonMessage(player, message);
+            else
+                TC_LOG_ERROR("server.loading", "NorthgateAssist: catalog row {} exceeds the addon payload limit", profile.shortName);
+        }
+        SendAssistAddonMessage(player, "LE");
+
+        AssistPairing const& pairing = AssistPairing::Instance();
+        CompanionChoice choice = pairing.GetChoice(player->GetGUID());
+        SendAssistAddonMessage(player, Trinity::StringFormat("C\t{}\t{}\t{}",
+            choice.spec ? GetSpecProfile(*choice.spec).shortName : "auto",
+            GetSpecProfile(pairing.ResolveDefault(player)).shortName, choice.disabled ? 1 : 0));
     }
 
     AssistSquad* AssistManager::GetSquad(ObjectGuid ownerGuid)
@@ -237,19 +269,22 @@ namespace NorthgateAssist
 
             if (owner->IsInWorld())
             {
-                // Spec changed while on an automatic open-world companion -> re-pair
-                uint32 specId = AsUnderlyingType(owner->GetPrimarySpecialization());
-                auto [specItr, inserted] = _lastOwnerSpec.try_emplace(owner->GetGUID(), specId);
-                if (!inserted && specItr->second != specId)
+                AssistPairing const& pairing = AssistPairing::Instance();
+                AssistSpec wanted = pairing.ResolveDefault(owner);
+                auto current = std::pair(owner->GetPrimarySpecialization(), wanted);
+                auto [specItr, inserted] = _lastAutoPairing.try_emplace(owner->GetGUID(), current);
+                if (!inserted && specItr->second != current && IsOpenWorld(owner))
                 {
-                    specItr->second = specId;
+                    specItr->second = current;
                     AssistSquad* squad = itr->second.get();
-                    if (IsOpenWorld(owner) && squad->GetMemberCount() == 1 && !AssistPairing::Instance().GetChoice(owner->GetGUID()).spec)
-                    {
-                        AssistSpec wanted = AssistPairing::Instance().ResolveDefault(owner);
-                        if (squad->GetMembers().front().spec != wanted)
-                            squad->ReplaceAll(owner, wanted);
-                    }
+                    CompanionChoice choice = pairing.GetChoice(owner->GetGUID());
+                    if (_config.enabled && squad->GetMemberCount() == 1 && !choice.spec && !choice.disabled &&
+                        squad->GetMembers().front().spec != wanted && !GetSpecProfileIssue(GetSpecProfile(wanted)))
+                        squad->ReplaceAll(owner, wanted);
+
+                    if (IsUiSubscriber(owner->GetGUID()))
+                        SendAssistAddonMessage(owner, Trinity::StringFormat("C\t{}\t{}\t{}",
+                            choice.spec ? GetSpecProfile(*choice.spec).shortName : "auto", GetSpecProfile(wanted).shortName, choice.disabled ? 1 : 0));
                 }
 
                 itr->second->UpdateClientState(owner, IsUiSubscriber(owner->GetGUID()));
@@ -263,6 +298,7 @@ namespace NorthgateAssist
         if (!player)
             return;
         AssistPairing::Instance().LoadPlayer(player);
+        _lastAutoPairing[player->GetGUID()] = { player->GetPrimarySpecialization(), AssistPairing::Instance().ResolveDefault(player) };
         EnsureWorldCompanion(player);
     }
 
@@ -272,7 +308,7 @@ namespace NorthgateAssist
             return;
         RemoveSquad(player->GetGUID());
         _uiSubscribers.erase(player->GetGUID());
-        _lastOwnerSpec.erase(player->GetGUID());
+        _lastAutoPairing.erase(player->GetGUID());
         AssistPairing::Instance().ForgetPlayer(player->GetGUID());
     }
 
@@ -284,12 +320,24 @@ namespace NorthgateAssist
         AssistSquad* squad = GetSquad(player->GetGUID());
         if (squad && squad->GetMemberCount() > 0)
         {
-            // Coming back to the open world from a dungeon/raid: shrink back to the single companion
-            if (IsOpenWorld(player) && squad->GetMemberCount() > _config.maxWorldBots)
+            if (IsOpenWorld(player))
             {
-                squad->DismissAll();
-                EnsureWorldCompanion(player);
-                return;
+                CompanionChoice choice = AssistPairing::Instance().GetChoice(player->GetGUID());
+                if (choice.disabled || squad->GetMemberCount() > _config.maxWorldBots)
+                {
+                    squad->DismissAll();
+                    EnsureWorldCompanion(player);
+                    return;
+                }
+
+                // A manual choice made in an instance applies on return to the open world.
+                if (choice.spec && squad->GetMemberCount() == 1 && squad->GetMembers().front().spec != *choice.spec &&
+                    !GetSpecProfileIssue(GetSpecProfile(*choice.spec)))
+                {
+                    squad->SetMode(AssistMode::Slave);
+                    squad->ReplaceAll(player, *choice.spec);
+                    return;
+                }
             }
             squad->RelocateToOwner(player);
             return;
@@ -316,10 +364,11 @@ namespace NorthgateAssist
         ChatHandler chat(player->GetSession());
         for (AssistMember const& member : squad->GetMembers())
         {
-            auto rotation = GetAssistRotation(member.spec);
+            auto previousRotation = GetAssistRotation(member.spec, oldLevel);
+            auto rotation = GetAssistRotation(member.spec, newLevel);
             std::unordered_set<uint32> learned;
-            // A spell may have several priority rows, such as a stealth opener and a normal attack.
-            for (AssistSpellDef const& def : *rotation)
+            // Include the starter kit and duplicate spell IDs with separate priority rows.
+            for (AssistSpellDef const& def : *previousRotation)
                 if (def.minLevel <= oldLevel)
                     learned.insert(def.spellId);
 

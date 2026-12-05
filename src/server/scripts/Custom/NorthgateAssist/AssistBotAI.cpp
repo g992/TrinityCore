@@ -30,6 +30,7 @@
 #include "SpellMgr.h"
 #include "ThreatManager.h"
 #include <algorithm>
+#include <limits>
 
 namespace NorthgateAssist
 {
@@ -226,17 +227,29 @@ namespace NorthgateAssist
         return false;
     }
 
-    uint32 AssistBotAI::EstimateHealAmount(AssistSpellDef const& def, Unit const* target) const
+    AssistPassiveModifiers AssistBotAI::GetPassiveModifiers() const
+    {
+        return _ownerGuid.IsEmpty() ? AssistPassiveModifiers{} : GetAssistPassives(_spec, me->GetLevel());
+    }
+
+    void AssistBotAI::DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellInfo const* /*spellInfo*/)
+    {
+        float modifier = GetPassiveModifiers().damageTaken;
+        if (damage && modifier != 1.0f)
+            damage = static_cast<uint32>(std::clamp<double>(damage * static_cast<double>(modifier), 1.0, std::numeric_limits<uint32>::max()));
+    }
+
+    uint32 AssistBotAI::EstimateHealAmount(AssistSpellDef const& def, Unit const* target, float actionBudget) const
     {
         AssistConfig const& cfg = AssistManager::Instance().GetConfig();
         // An average heal restores ~13% of the target's health (like a mid-geared player's Flash Heal)
         uint64 maxHp = target ? target->GetMaxHealth() : me->GetMaxHealth();
-        return std::max<uint32>(1, static_cast<uint32>(static_cast<double>(maxHp) * 0.13 * def.powerMultiplier * cfg.healScale));
+        return std::max<uint32>(1, static_cast<uint32>(static_cast<double>(maxHp) * 0.13 * def.powerMultiplier * cfg.healScale * actionBudget));
     }
 
-    uint32 AssistBotAI::EstimateDamageAmount(AssistSpellDef const& def) const
+    uint32 AssistBotAI::EstimateDamageAmount(AssistSpellDef const& def, float actionBudget) const
     {
-        return std::max<uint32>(1, static_cast<uint32>(_abilityDamage * def.powerMultiplier * frand(0.9f, 1.1f)));
+        return std::max<uint32>(1, static_cast<uint32>(_abilityDamage * def.powerMultiplier * actionBudget * frand(0.9f, 1.1f)));
     }
 
     void AssistBotAI::PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee)
@@ -340,6 +353,13 @@ namespace NorthgateAssist
             return;
         // DoT ticks: about a quarter of an average ability per tick
         damage = std::min<uint32>(damage, static_cast<uint32>(_abilityDamage * 0.25f) + 1);
+    }
+
+    void AssistBotAI::ModifyHealDone(Unit const* /*receiver*/, uint32& amount)
+    {
+        float modifier = GetPassiveModifiers().healingDone;
+        if (amount && modifier != 1.0f)
+            amount = static_cast<uint32>(std::clamp<double>(amount * static_cast<double>(modifier), 1.0, std::numeric_limits<int32>::max()));
     }
 
     void AssistBotAI::ResolveHeal(Unit const* receiver, uint32& gain) const
@@ -465,6 +485,20 @@ namespace NorthgateAssist
         if (target != me)
             me->SetFacingToObject(target);
 
+        // Shorten the companion GCD only. Keep the same throughput budget over
+        // the faster cycle, and account for a cast, channel, or cooldown floor.
+        uint32 baseGcd = cfg.gcdMs + urand(0, 250);
+        uint32 actionGcd = static_cast<uint32>(baseGcd / GetPassiveModifiers().actionSpeed);
+        uint32 actionFloor = def.cooldownMs;
+        if (spellInfo)
+        {
+            actionFloor = std::max<uint32>(actionFloor, spellInfo->CalcCastTime());
+            if (spellInfo->IsChanneled())
+                actionFloor = std::max<uint32>(actionFloor, std::max(0, spellInfo->GetMaxDuration()));
+        }
+        float actionBudget = actionGcd == baseGcd ? 1.0f :
+            static_cast<float>(std::max(actionFloor, actionGcd)) / std::max(actionFloor, baseGcd);
+
         switch (def.kind)
         {
             case AssistSpellKind::Taunt:
@@ -520,9 +554,9 @@ namespace NorthgateAssist
             case AssistSpellKind::HealEmergency:
             case AssistSpellKind::HealHot:
             {
-                uint32 amount = EstimateHealAmount(def, target);
+                uint32 amount = EstimateHealAmount(def, target, actionBudget);
                 if (squad)
-                    squad->RegisterIncomingHeal(target->GetGUID(), me->GetGUID(), amount, cfg.gcdMs + (spellInfo ? spellInfo->CalcCastTime() : 0));
+                    squad->RegisterIncomingHeal(target->GetGUID(), me->GetGUID(), amount, actionGcd + (spellInfo ? spellInfo->CalcCastTime() : 0));
 
                 bool realHeal = spellInfo && HasDirectHealEffect(spellInfo);
                 bool cast = TryRealCast(def, spellInfo, target, 0, realHeal ? amount : 0);
@@ -546,7 +580,7 @@ namespace NorthgateAssist
                     {
                         for (Unit* ally : squad->GetAllies(owner))
                             if (ally && ally->IsAlive() && target->IsWithinDistInMap(ally, 20.0f))
-                                DealScaledHeal(ally, EstimateHealAmount(def, ally), spellInfo, squad);
+                                DealScaledHeal(ally, EstimateHealAmount(def, ally, actionBudget), spellInfo, squad);
                     }
                 }
                 break;
@@ -557,7 +591,7 @@ namespace NorthgateAssist
                     me->CastSpell(me, def.spellId, utilityArgs);
                 // Scripted part of the defensive: a modest self-heal so it matters at any gear level
                 _scripted = true;
-                HealInfo healInfo(me, me, static_cast<uint32>(me->GetMaxHealth() * 0.15f), spellInfo, SPELL_SCHOOL_MASK_NORMAL);
+                HealInfo healInfo(me, me, static_cast<uint32>(me->GetMaxHealth() * 0.15f * actionBudget), spellInfo, SPELL_SCHOOL_MASK_NORMAL);
                 me->HealBySpell(healInfo);
                 _scripted = false;
                 break;
@@ -571,13 +605,13 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::GapCloser:
             {
-                if (!TryRealCast(def, spellInfo, target, EstimateDamageAmount(def), 0))
+                if (!TryRealCast(def, spellInfo, target, EstimateDamageAmount(def, actionBudget), 0))
                     return false;
                 break;
             }
             case AssistSpellKind::DamageSingle:
             {
-                uint32 amount = EstimateDamageAmount(def);
+                uint32 amount = EstimateDamageAmount(def, actionBudget);
                 if (spellInfo && HasDirectDamageEffect(spellInfo) && TryRealCast(def, spellInfo, target, amount, 0))
                     ApplyAtonement(amount, squad);
                 else
@@ -591,14 +625,14 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::DamageAoe:
             {
-                uint32 amount = EstimateDamageAmount(def);
+                uint32 amount = EstimateDamageAmount(def, actionBudget);
                 if (spellInfo && HasDirectDamageEffect(spellInfo) && TryRealCast(def, spellInfo, target, amount, 0))
                 {
                     ApplyAtonement(amount, squad);
                     break;
                 }
                 PlaySpellVisual(spellInfo, target, melee);
-                uint32 perTarget = EstimateDamageAmount(def);
+                uint32 perTarget = EstimateDamageAmount(def, actionBudget);
                 uint32 total = 0;
                 if (squad)
                 {
@@ -624,26 +658,24 @@ namespace NorthgateAssist
         if (def.cooldownMs > 0)
             _spellCooldowns[def.spellId] = def.cooldownMs;
 
-        // Small human-like jitter on the GCD
-        _gcdTimer = cfg.gcdMs + urand(0, 250);
+        _gcdTimer = actionGcd;
         return true;
     }
 
-    void AssistBotAI::ClearOwnerVirtualParty()
+    void AssistBotAI::RemoveFromOwnerVirtualParty()
     {
         if (AssistSquad* squad = AssistManager::Instance().GetSquad(_ownerGuid))
-            if (squad->FindMember(me->GetGUID()))
-                squad->ClearVirtualParty(ObjectAccessor::FindConnectedPlayer(_ownerGuid));
+            squad->RemoveVirtualPartyMember(ObjectAccessor::FindConnectedPlayer(_ownerGuid), me->GetGUID());
     }
 
-    void AssistBotAI::CorpseRemoved(uint32& /*respawnDelay*/)
+    void AssistBotAI::JustDied(Unit* /*killer*/)
     {
-        ClearOwnerVirtualParty();
+        RemoveFromOwnerVirtualParty();
     }
 
     void AssistBotAI::OnDespawn()
     {
-        ClearOwnerVirtualParty();
+        RemoveFromOwnerVirtualParty();
     }
 
     void AssistBotAI::UpdateAI(uint32 diff)
@@ -665,7 +697,7 @@ namespace NorthgateAssist
         Player* owner = ObjectAccessor::FindPlayer(_ownerGuid);
         if (!owner || !me->IsInMap(owner))
         {
-            ClearOwnerVirtualParty();
+            RemoveFromOwnerVirtualParty();
             me->DespawnOrUnsummon();
             return;
         }

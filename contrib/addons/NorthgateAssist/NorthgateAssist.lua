@@ -191,51 +191,91 @@ btnDismiss:SetPoint("LEFT", btnParty, "RIGHT", 5, 0)
 -- Companion picker
 local picker = CreateFrame("Frame", "NorthgateAssistPicker", frame, "BackdropTemplate")
 picker:SetPoint("TOPLEFT", frame, "TOPRIGHT", 4, 0)
-picker:SetSize(230, 40)
+picker:SetSize(286, 330)
+picker:SetClampedToScreen(true)
 picker:SetBackdrop(frame:GetBackdrop())
 picker:SetBackdropColor(0.05, 0.05, 0.08, 0.95)
 picker:SetBackdropBorderColor(0.4, 0.4, 0.5, 1)
 picker:Hide()
-local pickerTitle = picker:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-pickerTitle:SetPoint("TOPLEFT", 10, -9)
-pickerTitle:SetText("Выбор спутника")
-local pickerButtons = {}
 
-local function RebuildPicker()
-    for _, b in ipairs(pickerButtons) do b:Hide() end
-    local entries = { { code = "auto", display = "Авто (по вашему спеку)" } }
+local function SelectCompanion(code)
+    SendCommand(".assist swap " .. code)
+    picker:Hide()
+    C_Timer.After(0.5, function() SendCommand(".assist ui") end)
+end
+
+local function ChoiceLabel(code, display)
+    return code == state.choice and ("> " .. display .. " <") or display
+end
+
+local autoButton = CreateFrame("Button", nil, picker, "UIPanelButtonTemplate")
+autoButton:SetPoint("TOPLEFT", 10, -9)
+autoButton:SetSize(266, 22)
+autoButton:SetScript("OnClick", function() SelectCompanion("auto") end)
+
+local scroll = CreateFrame("ScrollFrame", nil, picker, "UIPanelScrollFrameTemplate")
+scroll:SetPoint("TOPLEFT", autoButton, "BOTTOMLEFT", 0, -6)
+scroll:SetPoint("BOTTOMRIGHT", -28, 10)
+local pickerContent = CreateFrame("Frame", nil, scroll)
+pickerContent:SetSize(248, 1)
+scroll:SetScrollChild(pickerContent)
+
+local pickerButtons, pickerHeadings = {}, {}
+
+local function RebuildPicker(resetScroll)
+    for _, button in ipairs(pickerButtons) do button:Hide() end
+    for _, heading in ipairs(pickerHeadings) do heading:Hide() end
+    autoButton:SetText(ChoiceLabel("auto", "Авто (по вашему спеку)"))
+
+    local entries = {}
     for _, spec in ipairs(state.specs) do table.insert(entries, spec) end
+    table.sort(entries, function(a, b)
+        if a.classID ~= b.classID then return a.classID < b.classID end
+        return a.display < b.display
+    end)
 
+    local offset, group, lastClass = 0, 0, nil
     for i, entry in ipairs(entries) do
-        local b = pickerButtons[i]
-        if not b then
-            b = CreateFrame("Button", nil, picker, "UIPanelButtonTemplate")
-            b:SetSize(210, 20)
-            pickerButtons[i] = b
+        if entry.classID ~= lastClass then
+            lastClass = entry.classID
+            group = group + 1
+            local heading = pickerHeadings[group]
+            if not heading then
+                heading = pickerContent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                pickerHeadings[group] = heading
+            end
+            local classInfo = entry.classID > 0 and C_CreatureInfo.GetClassInfo(entry.classID)
+            heading:SetText(classInfo and classInfo.className or "Спутники")
+            heading:ClearAllPoints()
+            heading:SetPoint("TOPLEFT", 4, -offset - 4)
+            heading:Show()
+            offset = offset + 19
         end
-        b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", 10, -26 - (i - 1) * 22)
-        local label = entry.display
-        if entry.code == state.choice then
-            label = "> " .. label .. " <"
+
+        local button = pickerButtons[i]
+        if not button then
+            button = CreateFrame("Button", nil, pickerContent, "UIPanelButtonTemplate")
+            button:SetSize(248, 20)
+            pickerButtons[i] = button
+            button:SetScript("OnClick", function(self) SelectCompanion(self.code) end)
         end
-        b:SetText(label)
-        b:SetScript("OnClick", function()
-            SendCommand(".assist swap " .. entry.code)
-            picker:Hide()
-            C_Timer.After(0.5, function() SendCommand(".assist ui") end)
-        end)
-        b:Show()
+        button.code = entry.code
+        button:SetText(ChoiceLabel(entry.code, entry.display))
+        button:ClearAllPoints()
+        button:SetPoint("TOPLEFT", 0, -offset)
+        button:Show()
+        offset = offset + 22
     end
-    picker:SetHeight(34 + #entries * 22)
+    pickerContent:SetHeight(math.max(1, offset))
+    if resetScroll then scroll:SetVerticalScroll(0) end
 end
 
 local btnSwap = MakeButton("Сменить спутника", 250, function()
     if picker:IsShown() then
         picker:Hide()
     else
-        RebuildPicker()
         picker:Show()
+        RebuildPicker(true)
     end
 end, "Выбрать любой доступный класс/спек спутника для открытого мира")
 btnSwap:SetPoint("BOTTOMLEFT", 10, 12)
@@ -309,16 +349,27 @@ end
 local function OnStateMessage(msg)
     local f = Split(msg)
     local kind = f[1]
-    if kind == "L" then
-        for i, spec in ipairs(state.specs) do
-            if spec.code == f[2] then
-                table.remove(state.specs, i)
+    if kind == "LB" then
+        state.pendingSpecs = {}
+    elseif kind == "L" and f[2] and f[4] then
+        local specs = state.pendingSpecs or state.specs
+        local entry = { code = f[2], role = f[3], display = f[4], classID = tonumber(f[5]) or 0 }
+        local index = #specs + 1
+        for i, spec in ipairs(specs) do
+            if spec.code == entry.code then
+                index = i
                 break
             end
         end
-        table.insert(state.specs, { code = f[2], role = f[3], display = f[4] })
+        specs[index] = entry
+        if not state.pendingSpecs and picker:IsShown() then RebuildPicker(false) end
+    elseif kind == "LE" and state.pendingSpecs then
+        state.specs = state.pendingSpecs
+        state.pendingSpecs = nil
+        if picker:IsShown() then RebuildPicker(true) end
     elseif kind == "C" then
         state.choice, state.default, state.disabled = f[2], f[3], f[4] == "1"
+        if picker:IsShown() then RebuildPicker(false) end
         if frame:IsShown() then Refresh() end
     elseif kind == "S" then
         state.mode, state.stay, state.count = tonumber(f[2]) or 0, f[3] == "1", tonumber(f[4]) or 0
@@ -363,6 +414,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX_CMD)
         if NorthgateAssist_UpdateMinimapButton then NorthgateAssist_UpdateMinimapButton() end
     elseif event == "PLAYER_ENTERING_WORLD" then
+        state.pendingSpecs = nil
         C_Timer.After(2, function() SendCommand(".assist ui") end)
         if NorthgateAssistDB.shown ~= false then
             frame:Show()

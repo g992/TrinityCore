@@ -6,12 +6,13 @@
 #define NORTHGATE_ASSIST_TYPES_H
 
 #include "Define.h"
-#include <memory>
 #include "ObjectGuid.h"
-#include <array>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
+
+enum class ChrSpecialization : uint32;
 
 namespace NorthgateAssist
 {
@@ -98,6 +99,28 @@ namespace NorthgateAssist
         bool opener           = false;  // Only usable while the bot is stealthed (Ambush, Ravage, ...)
         uint8 minLevel        = 1;
         std::vector<AssistCondition> conditions = {};
+        uint8 learnLevel       = 1;
+    };
+
+    enum class AssistPetPolicy : uint8
+    {
+        None,
+        ZoneBeast,
+        Fixed
+    };
+
+    enum class AssistFormPolicy : uint8
+    {
+        None,
+        Cat
+    };
+
+    struct AssistPassiveModifiers
+    {
+        float damageDone = 1.0f;
+        float healingDone = 1.0f;
+        float damageTaken = 1.0f;
+        float actionSpeed = 1.0f;
     };
 
     struct AssistSpecProfile
@@ -112,7 +135,11 @@ namespace NorthgateAssist
         uint8 unitClass;            // Classes enum, shown in party frames
         uint32 stealthSpell;        // Own stealth aura (0 = use generic companion stealth)
         float atonementPct;         // Share of damage dealt that heals the most injured ally (Discipline)
-        std::vector<AssistSpellDef> fallbackSpells;
+        ChrSpecialization specialization;
+        AssistPetPolicy petPolicy;
+        AssistFormPolicy formPolicy;
+        std::vector<AssistSpellDef> legacySpells; // Existing per-action tuning
+        std::vector<AssistSpellDef> starterSpells;
     };
 
     struct AssistConfig
@@ -123,7 +150,7 @@ namespace NorthgateAssist
         float healthScale        = 1.00f;
         uint32 maxWorldBots      = 1;
         bool autoWorldCompanion  = true;  // Give every player one role-matched companion in the open world
-        bool virtualParty        = true;  // Show bots in the owner's party frames while the owner is not in a real group
+        bool virtualParty        = false; // Experimental native party frames for visible, living companions
         float soloKillSeconds    = 22.0f; // Time a single DPS bot needs to kill a normal mob of owner's level alone
         uint32 stateUpdateMs     = 1000;  // Addon state push interval
         uint32 respawnSeconds    = 90;    // A dead companion comes back to its owner after this delay
@@ -135,8 +162,11 @@ namespace NorthgateAssist
 
     AssistSpecProfile const& GetSpecProfile(AssistSpec spec);
     std::vector<AssistSpecProfile> const& GetAllSpecProfiles();
+    char const* GetSpecProfileIssue(AssistSpecProfile const& profile);
     void LoadAssistRotations();
-    std::shared_ptr<std::vector<AssistSpellDef> const> GetAssistRotation(AssistSpec spec);
+    void LoadAssistPassives();
+    AssistPassiveModifiers GetAssistPassives(AssistSpec spec, uint8 level);
+    std::shared_ptr<std::vector<AssistSpellDef> const> GetAssistRotation(AssistSpec spec, uint8 level);
     std::optional<AssistSpec> ParseSpecOrRole(std::string_view token);
     char const* RoleToString(AssistRole role);
     char const* ModeToString(AssistMode mode);

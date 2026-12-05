@@ -2790,6 +2790,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void RemoveGroupUpdateFlag(uint32 flag) { m_groupUpdateMask &= ~flag; }
         void SetPartyType(GroupCategory category, uint8 type);
         void ResetGroupUpdateSequenceIfNeeded(Group const* group);
+        void ResetGroupUpdateSequenceIfNeeded(GroupCategory category, ObjectGuid groupGuid);
         int32 NextGroupUpdateSequenceNumber(GroupCategory category);
         Player* GetNextRandomRaidMember(float radius);
         PartyResult CanUninviteFromGroup(ObjectGuid guidMember, Optional<uint8> partyIndex) const;

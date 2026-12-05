@@ -85,7 +85,7 @@ namespace NorthgateAssist
         // Client presentation: bots in the owner's party frames + state for the NorthgateAssist addon
         void UpdateClientState(Player* owner, bool pushAddonState);
         void UpdateVirtualParty(Player* owner);
-        void ClearVirtualParty(Player* owner);
+        void RemoveVirtualPartyMember(Player* owner, ObjectGuid botGuid);
         void MarkDirty() { _partyDirty = true; }
 
         // Dead companions come back to the owner after NorthgateAssist.RespawnSeconds
@@ -93,8 +93,8 @@ namespace NorthgateAssist
 
     private:
         TempSummon* SummonBot(Player* owner, AssistSpec spec, uint8 slot);
-        void SendVirtualParty(Player* owner);
-        void SendVirtualMemberStates(Player* owner);
+        void UpdateVirtualParty(Player* owner, ObjectGuid excludedGuid);
+        void ClearVirtualParty(Player* owner);
         void SendAddonState(Player* owner);
         void RebalanceRoles();
         uint32 GetMaxAllowedBots(Player* owner) const;
@@ -107,7 +107,7 @@ namespace NorthgateAssist
         std::unordered_map<ObjectGuid, std::vector<IncomingHealEntry>> _incomingHeals;
 
         ObjectGuid _virtualPartyGuid;
-        bool _virtualPartyActive = false;
+        std::vector<ObjectGuid> _virtualPartyMembers;
         bool _partyDirty = true;
     };
 }

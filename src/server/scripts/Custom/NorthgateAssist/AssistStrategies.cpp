@@ -119,7 +119,7 @@ namespace NorthgateAssist::Strategies
         AssistMember const* selfMember = squad.FindMember(me->GetGUID());
         bool isMainTank = !selfMember || selfMember->isMainTank;
 
-        auto rotation = GetAssistRotation(bot.GetSpec());
+        auto rotation = GetAssistRotation(bot.GetSpec(), me->GetLevel());
         uint32 nearbyCount = Tactics::CountEnemiesNear(me, enemies, 8.0f);
 
         // 1. Defensives: Last Stand / Shield Wall when low, Ignore Pain / Shield Block kept up while tanking
@@ -187,7 +187,7 @@ namespace NorthgateAssist::Strategies
             return;
 
         squad.PruneExpiredHeals();
-        auto rotation = GetAssistRotation(bot.GetSpec());
+        auto rotation = GetAssistRotation(bot.GetSpec(), me->GetLevel());
         uint32 enemyCount = static_cast<uint32>(enemies.size());
 
         // 0. Out-of-combat resurrection & buffs
@@ -282,7 +282,7 @@ namespace NorthgateAssist::Strategies
         if (!me || enemies.empty())
             return;
 
-        auto rotation = GetAssistRotation(bot.GetSpec());
+        auto rotation = GetAssistRotation(bot.GetSpec(), me->GetLevel());
         Unit* target = squad.GetPriorityTarget(owner, me);
         bool melee = bot.GetProfile().role == AssistRole::MeleeDps;
         uint32 nearbyCount = Tactics::CountEnemiesNear(me, enemies, 8.0f);

@@ -11,6 +11,7 @@
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 class Creature;
 
@@ -24,6 +25,7 @@ namespace NorthgateAssist
         static AssistManager& Instance();
 
         void LoadConfig();
+        void SendUiCatalog(Player* player) const;
         AssistConfig const& GetConfig() const { return _config; }
 
         AssistSquad* GetSquad(ObjectGuid ownerGuid);
@@ -53,7 +55,7 @@ namespace NorthgateAssist
         AssistConfig _config;
         std::unordered_map<ObjectGuid, std::unique_ptr<AssistSquad>> _squads;
         std::unordered_set<ObjectGuid> _uiSubscribers;
-        std::unordered_map<ObjectGuid, uint32> _lastOwnerSpec;
+        std::unordered_map<ObjectGuid, std::pair<ChrSpecialization, AssistSpec>> _lastAutoPairing;
         uint32 _updateTimer = 0;
     };
 }

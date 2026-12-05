@@ -149,6 +149,9 @@ class TC_GAME_API UnitAI
         // Called when the unit heals
         virtual void HealDone(Unit* /*done_to*/, uint32& /*addhealth*/) { }
 
+        // Adjust the outgoing amount before heal absorbs and health application.
+        virtual void ModifyHealDone(Unit const* /*target*/, uint32& /*amount*/) { }
+
         /// Called when a spell is interrupted by Spell::EffectInterruptCast
         /// Use to reschedule next planned cast of spell.
         virtual void SpellInterrupted(uint32 /*spellId*/, uint32 /*unTimeMs*/) { }

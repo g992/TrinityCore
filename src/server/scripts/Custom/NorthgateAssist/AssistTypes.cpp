@@ -4,6 +4,10 @@
 
 #include "AssistTypes.h"
 #include "DatabaseEnv.h"
+#include "CreatureData.h"
+#include "DB2Stores.h"
+#include "ObjectMgr.h"
+#include "World.h"
 #include "Log.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
@@ -12,6 +16,7 @@
 #include <atomic>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <string>
 
 namespace NorthgateAssist
@@ -21,6 +26,16 @@ namespace NorthgateAssist
         using RotationLists = std::array<std::vector<AssistSpellDef>, static_cast<size_t>(AssistSpec::Count)>;
         // Map updates can keep using a snapshot while a reload replaces the active rows.
         std::atomic<std::shared_ptr<RotationLists const>> Rotations;
+
+        struct PassiveProfile
+        {
+            AssistPassiveModifiers modifiers;
+            uint8 rampStart = 0;
+            uint8 rampEnd = 0;
+        };
+
+        using PassiveProfiles = std::array<PassiveProfile, static_cast<size_t>(AssistSpec::Count)>;
+        std::atomic<std::shared_ptr<PassiveProfiles const>> Passives;
 
         std::optional<AssistSpellKind> ParseSpellKind(std::string_view token)
         {
@@ -125,6 +140,7 @@ namespace NorthgateAssist
                     AssistSpec::WarriorProtection, AssistRole::Tank, CREATURE_ENTRY_BASE + 0,
                     "prot", "Воин Защита (Танк)",
                     3.0f, 1.35f, 1 /*CLASS_WARRIOR*/, 0, 0.0f,
+                    ChrSpecialization::WarriorProtection, AssistPetPolicy::None, AssistFormPolicy::None,
                     {
                         { 100,    K::GapCloser,     20000, 8.0f, 25.0f, 100.0f, 1, 1.0f }, // Charge
                         { 57755,  K::GapCloser,      6000, 8.0f, 30.0f, 100.0f, 1, 0.6f }, // Heroic Throw
@@ -143,6 +159,9 @@ namespace NorthgateAssist
                         { 6343,   K::DamageSingle,   6000, 0.0f,  8.0f, 100.0f, 1, 0.85f }, // Thunder Clap (single target too)
                         { 6572,   K::DamageSingle,   3000, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Revenge
                         { 20243,  K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 0.75f }, // Devastate (filler)
+                    },
+                    {
+                        { 1464, K::DamageSingle }
                     }
                 },
                 // 1: Holy Priest (Healer)
@@ -150,6 +169,7 @@ namespace NorthgateAssist
                     AssistSpec::PriestHoly, AssistRole::Healer, CREATURE_ENTRY_BASE + 1,
                     "holy", "Жрец Свет (Хил)",
                     25.0f, 0.85f, 5 /*CLASS_PRIEST*/, 0, 0.0f,
+                    ChrSpecialization::PriestHoly, AssistPetPolicy::None, AssistFormPolicy::None,
                     {
                         { 2050,   K::HealEmergency, 60000, 0.0f, 40.0f, 40.0f, 1, 2.20f }, // Holy Word: Serenity
                         { 19236,  K::Defensive,     90000, 0.0f,  0.0f, 35.0f, 1, 1.0f }, // Desperate Prayer
@@ -163,6 +183,10 @@ namespace NorthgateAssist
                         { 21562,  K::Buff,          60000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Power Word: Fortitude
                         { 14914,  K::DamageSingle,  10000, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Holy Fire
                         { 585,    K::DamageSingle,      0, 0.0f, 30.0f, 100.0f, 1, 0.80f }, // Smite
+                    },
+                    {
+                        { 585, K::DamageSingle, 0, 0.0f, 30.0f },
+                        { 2061, K::HealDirect, 1500, 0.0f, 40.0f, 85.0f, 1, 1.2f, false, 5, {}, 3 }
                     }
                 },
                 // 2: Fury Warrior (Melee DPS)
@@ -170,6 +194,7 @@ namespace NorthgateAssist
                     AssistSpec::WarriorFury, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 2,
                     "fury", "Воин Неистовство (Мили-ДД)",
                     3.5f, 0.95f, 1 /*CLASS_WARRIOR*/, 0, 0.0f,
+                    ChrSpecialization::WarriorFury, AssistPetPolicy::None, AssistFormPolicy::None,
                     {
                         { 100,    K::GapCloser,     20000, 8.0f, 25.0f, 100.0f, 1, 1.0f }, // Charge
                         { 6552,   K::Interrupt,     15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Pummel
@@ -180,6 +205,9 @@ namespace NorthgateAssist
                         { 5308,   K::DamageSingle,   6000, 0.0f,  5.0f,  20.0f, 1, 1.50f }, // Execute
                         { 23881,  K::DamageSingle,   4500, 0.0f,  5.0f, 100.0f, 1, 1.10f }, // Bloodthirst
                         { 85288,  K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Raging Blow
+                    },
+                    {
+                        { 1464, K::DamageSingle }
                     }
                 },
                 // 3: Frost Mage (Ranged DPS)
@@ -187,6 +215,7 @@ namespace NorthgateAssist
                     AssistSpec::MageFrost, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 3,
                     "frost", "Маг Лёд (РДД)",
                     26.0f, 0.80f, 8 /*CLASS_MAGE*/, 0, 0.0f,
+                    ChrSpecialization::MageFrost, AssistPetPolicy::None, AssistFormPolicy::None,
                     {
                         { 2139,   K::Interrupt,     24000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Counterspell
                         { 45438,  K::Defensive,    240000, 0.0f,  0.0f,  20.0f, 1, 1.0f }, // Ice Block
@@ -198,6 +227,9 @@ namespace NorthgateAssist
                         { 30455,  K::DamageSingle,   6000, 0.0f, 40.0f, 100.0f, 1, 1.05f }, // Ice Lance
                         { 116,    K::DamageSingle,      0, 0.0f, 40.0f, 100.0f, 1, 1.10f }, // Frostbolt (cast)
                         { 1459,   K::Buff,          60000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Arcane Intellect
+                    },
+                    {
+                        { 116, K::DamageSingle, 0, 0.0f, 40.0f }
                     }
                 },
                 // 4: Beast Mastery Hunter (Ranged DPS)
@@ -205,6 +237,7 @@ namespace NorthgateAssist
                     AssistSpec::HunterBeastMastery, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 4,
                     "bm", "Охотник Повелитель зверей (РДД)",
                     28.0f, 0.85f, 3 /*CLASS_HUNTER*/, 0, 0.0f,
+                    ChrSpecialization::HunterBeastMastery, AssistPetPolicy::ZoneBeast, AssistFormPolicy::None,
                     {
                         { 147362, K::Interrupt,     24000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Counter Shot
                         { 109304, K::Defensive,    120000, 0.0f,  0.0f,  45.0f, 1, 1.0f }, // Exhilaration
@@ -213,6 +246,9 @@ namespace NorthgateAssist
                         { 53351,  K::DamageSingle,  10000, 0.0f, 40.0f,  20.0f, 1, 1.50f }, // Kill Shot
                         { 217200, K::DamageSingle,  12000, 0.0f, 40.0f, 100.0f, 1, 1.15f }, // Barbed Shot
                         { 193455, K::DamageSingle,      0, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Cobra Shot
+                    },
+                    {
+                        { 56641, K::DamageSingle, 0, 0.0f, 40.0f }
                     }
                 },
                 // 5: Discipline Priest (Healer that heals by dealing damage - Atonement)
@@ -220,6 +256,7 @@ namespace NorthgateAssist
                     AssistSpec::PriestDiscipline, AssistRole::Healer, CREATURE_ENTRY_BASE + 5,
                     "disc", "Жрец Послушание (Хил-ДД)",
                     25.0f, 0.85f, 5 /*CLASS_PRIEST*/, 0, 0.45f,
+                    ChrSpecialization::PriestDiscipline, AssistPetPolicy::None, AssistFormPolicy::None,
                     {
                         { 17,     K::HealEmergency,  7500, 0.0f, 40.0f, 50.0f, 1, 1.60f }, // Power Word: Shield
                         { 19236,  K::Defensive,     90000, 0.0f,  0.0f, 35.0f, 1, 1.0f }, // Desperate Prayer
@@ -232,6 +269,10 @@ namespace NorthgateAssist
                         { 47540,  K::DamageSingle,   9000, 0.0f, 40.0f, 100.0f, 1, 1.40f }, // Penance (channel)
                         { 8092,   K::DamageSingle,   9000, 0.0f, 40.0f, 100.0f, 1, 1.20f }, // Mind Blast
                         { 585,    K::DamageSingle,      0, 0.0f, 30.0f, 100.0f, 1, 0.90f }, // Smite
+                    },
+                    {
+                        { 585, K::DamageSingle, 0, 0.0f, 30.0f },
+                        { 2061, K::HealDirect, 1500, 0.0f, 40.0f, 60.0f, 1, 1.1f, false, 5, {}, 3 }
                     }
                 },
                 // 6: Subtlety Rogue (Melee DPS, stealth companion)
@@ -239,6 +280,7 @@ namespace NorthgateAssist
                     AssistSpec::RogueSubtlety, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 6,
                     "rogue", "Разбойник Скрытность (Мили-ДД)",
                     3.0f, 0.90f, 4 /*CLASS_ROGUE*/, 1784 /*Stealth*/, 0.0f,
+                    ChrSpecialization::RogueSubtely, AssistPetPolicy::None, AssistFormPolicy::None,
                     {
                         { 36554,  K::GapCloser,     30000, 8.0f, 25.0f, 100.0f, 1, 1.0f }, // Shadowstep
                         { 1766,   K::Interrupt,     15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Kick
@@ -248,6 +290,9 @@ namespace NorthgateAssist
                         { 197835, K::DamageAoe,      3000, 0.0f,  8.0f, 100.0f, 3, 0.85f }, // Shuriken Storm
                         { 196819, K::DamageSingle,   7500, 0.0f,  5.0f, 100.0f, 1, 1.50f }, // Eviscerate
                         { 53,     K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Backstab
+                    },
+                    {
+                        { 1752, K::DamageSingle }
                     }
                 },
                 // 7: Feral Druid (Melee DPS, stealth companion in cat form)
@@ -255,6 +300,7 @@ namespace NorthgateAssist
                     AssistSpec::DruidFeral, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 7,
                     "feral", "Друид Сила зверя (Мили-ДД)",
                     3.0f, 0.90f, 11 /*CLASS_DRUID*/, 5215 /*Prowl*/, 0.0f,
+                    ChrSpecialization::DruidFeral, AssistPetPolicy::None, AssistFormPolicy::Cat,
                     {
                         { 106839, K::Interrupt,     15000, 0.0f,  5.0f, 100.0f, 1, 1.0f }, // Skull Bash
                         { 61336,  K::Defensive,    120000, 0.0f,  0.0f,  40.0f, 1, 1.0f }, // Survival Instincts
@@ -265,6 +311,9 @@ namespace NorthgateAssist
                         { 1822,   K::DamageSingle,  12000, 0.0f,  5.0f, 100.0f, 1, 0.80f }, // Rake (bleed upkeep)
                         { 22568,  K::DamageSingle,   7500, 0.0f,  5.0f, 100.0f, 1, 1.50f }, // Ferocious Bite
                         { 5221,   K::DamageSingle,      0, 0.0f,  5.0f, 100.0f, 1, 0.90f }, // Shred
+                    },
+                    {
+                        { 5221, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.9f, false, 5, {}, 5 }
                     }
                 },
             };
@@ -286,33 +335,143 @@ namespace NorthgateAssist
         return profiles[0];
     }
 
-    std::shared_ptr<std::vector<AssistSpellDef> const> GetAssistRotation(AssistSpec spec)
+    char const* GetSpecProfileIssue(AssistSpecProfile const& profile)
+    {
+        auto const& profiles = GetAllSpecProfiles();
+        size_t index = static_cast<size_t>(profile.spec);
+        std::string_view token = profile.shortName;
+        if (index >= profiles.size() || &profiles[index] != &profile || profile.starterSpells.empty() ||
+            token.empty() || token.size() > 16 || token == "auto" || token == "default" || token.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string_view::npos)
+            return "invalid registry entry";
+
+        for (AssistSpecProfile const& other : profiles)
+            if (&other != &profile && (other.spec == profile.spec || other.specialization == profile.specialization ||
+                other.creatureEntry == profile.creatureEntry || std::string_view(other.shortName) == profile.shortName))
+                return "duplicate registry entry";
+
+        ChrSpecializationEntry const* specialization = sChrSpecializationStore.LookupEntry(static_cast<uint32>(profile.specialization));
+        if (!specialization || specialization->ClassID != profile.unitClass)
+            return "ChrSpecialization class mismatch";
+
+        ChrSpecializationRole role = ChrSpecializationRole::Dps;
+        if (profile.role == AssistRole::Tank)
+            role = ChrSpecializationRole::Tank;
+        else if (profile.role == AssistRole::Healer)
+            role = ChrSpecializationRole::Healer;
+
+        if (specialization->GetRole() != role)
+            return "ChrSpecialization role mismatch";
+
+        CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(profile.creatureEntry);
+        if (!creature || creature->Models.empty() || sObjectMgr->GetScriptName(creature->ScriptID) != "npc_northgate_assist")
+            return "missing or invalid creature template";
+
+        for (AssistSpellDef const& spell : profile.starterSpells)
+            if (!sSpellMgr->GetSpellInfo(spell.spellId, DIFFICULTY_NONE))
+                return "missing starter spell";
+
+        return nullptr;
+    }
+
+    void LoadAssistPassives()
+    {
+        auto passives = std::make_shared<PassiveProfiles>();
+        QueryResult result = WorldDatabase.Query(
+            "SELECT `Spec`, `DamageDone`, `HealingDone`, `DamageTaken`, `ActionSpeed`, `RampStart`, `RampEnd`, `BuildSource` "
+            "FROM (SELECT 1) AS seed LEFT JOIN `northgate_assist_passive` ON TRUE");
+        if (!result)
+        {
+            TC_LOG_INFO("server.loading", "NorthgateAssist: no passive rows read; keeping current passives");
+            return;
+        }
+
+        auto const& profiles = GetAllSpecProfiles();
+        uint32 count = 0;
+        do
+        {
+            Field* fields = result->Fetch();
+            if (fields[0].IsNull())
+                break; // An existing but empty table clears the active passive modifiers.
+
+            std::string token = fields[0].GetString();
+            auto profile = std::ranges::find_if(profiles, [&](AssistSpecProfile const& p) { return token == p.shortName; });
+            PassiveProfile row
+            {
+                { fields[1].GetFloat(), fields[2].GetFloat(), fields[3].GetFloat(), fields[4].GetFloat() },
+                fields[5].GetUInt8(), fields[6].GetUInt8()
+            };
+            auto isBounded = [](float multiplier, float lower)
+            {
+                return multiplier >= lower && multiplier <= 1.15f;
+            };
+            if (profile == profiles.end() || !row.rampStart || (row.rampEnd && row.rampEnd <= row.rampStart) ||
+                fields[7].GetString().empty() || !isBounded(row.modifiers.damageDone, 0.85f) ||
+                !isBounded(row.modifiers.healingDone, 0.85f) || !isBounded(row.modifiers.damageTaken, 0.85f) ||
+                !isBounded(row.modifiers.actionSpeed, 1.0f))
+            {
+                TC_LOG_ERROR("sql.sql", "northgate_assist_passive: invalid row for '{}'; keeping current passives", token);
+                return;
+            }
+
+            (*passives)[static_cast<size_t>(profile->spec)] = row;
+            ++count;
+        } while (result->NextRow());
+
+        Passives.store(passives);
+        TC_LOG_INFO("server.loading", ">> NorthgateAssist: loaded {} passive profiles", count);
+    }
+
+    AssistPassiveModifiers GetAssistPassives(AssistSpec spec, uint8 level)
+    {
+        auto passives = Passives.load();
+        if (!passives)
+            return {};
+
+        PassiveProfile const& row = (*passives)[static_cast<size_t>(spec)];
+        if (level <= row.rampStart || !row.rampStart)
+            return {};
+
+        uint32 end = row.rampEnd ? row.rampEnd : sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
+        if (end <= row.rampStart)
+            return {};
+
+        float progress = static_cast<float>(std::min<uint32>(level, end) - row.rampStart) / (end - row.rampStart);
+        return
+        {
+            std::lerp(1.0f, row.modifiers.damageDone, progress),
+            std::lerp(1.0f, row.modifiers.healingDone, progress),
+            std::lerp(1.0f, row.modifiers.damageTaken, progress),
+            std::lerp(1.0f, row.modifiers.actionSpeed, progress)
+        };
+    }
+
+    std::shared_ptr<std::vector<AssistSpellDef> const> GetAssistRotation(AssistSpec spec, uint8 level)
     {
         AssistSpecProfile const& profile = GetSpecProfile(spec);
         auto rotations = Rotations.load();
         if (rotations)
         {
             auto const& rows = (*rotations)[static_cast<size_t>(profile.spec)];
-            if (!rows.empty())
+            if (level >= 5 || std::ranges::any_of(rows, [level](AssistSpellDef const& spell) { return spell.minLevel <= level; }))
                 return { rotations, &rows };
         }
-        return { std::shared_ptr<RotationLists const>{}, &profile.fallbackSpells };
+        return { std::shared_ptr<RotationLists const>{}, &profile.starterSpells };
     }
 
     void LoadAssistRotations()
     {
         auto rotations = std::make_shared<RotationLists>();
         QueryResult result = WorldDatabase.Query(
-            "SELECT `Spec`, `Priority`, `SpellID`, `Kind`, `MinLevel`, `Conditions` "
+            "SELECT `Spec`, `Priority`, `SpellID`, `Kind`, `MinLevel`, `Conditions`, `LearnLevel` "
             "FROM `northgate_assist_rotation` ORDER BY `Spec`, `Priority`");
         if (!result)
         {
-            Rotations.store(rotations);
-            TC_LOG_INFO("server.loading", ">> NorthgateAssist: table northgate_assist_rotation is empty or missing, using built-in rotations");
+            TC_LOG_INFO("server.loading", "NorthgateAssist: no rotation rows read; keeping current rotations");
             return;
         }
 
         uint32 count = 0;
+        uint32 levelCap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
         do
         {
             Field* fields = result->Fetch();
@@ -322,34 +481,50 @@ namespace NorthgateAssist
             std::string kindName = fields[3].GetString();
             uint8 minLevel = fields[4].GetUInt8();
             std::string conditions = fields[5].GetString();
+            uint8 learnLevel = fields[6].GetUInt8();
+            // An unannotated custom row retains its existing unlock level.
+            if (!learnLevel)
+                learnLevel = minLevel;
             auto const& profiles = GetAllSpecProfiles();
             auto profile = std::ranges::find_if(profiles, [&](AssistSpecProfile const& p) { return specName == p.shortName; });
             std::optional<AssistSpellKind> kind = ParseSpellKind(kindName);
-            if (profile == profiles.end() || !kind || !minLevel)
+            if (profile == profiles.end() || !kind || !minLevel || learnLevel > minLevel)
             {
-                TC_LOG_WARN("sql.sql", "northgate_assist_rotation: invalid row ({}, priority {}, kind '{}', level {}), skipped",
-                    specName, priority, kindName, minLevel);
-                continue;
+                TC_LOG_WARN("sql.sql", "northgate_assist_rotation: invalid row ({}, priority {}, kind '{}', learns {}, unlocks {}); keeping current rotations",
+                    specName, priority, kindName, learnLevel, minLevel);
+                return;
             }
 
             SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
             if (!info)
             {
-                TC_LOG_WARN("sql.sql", "northgate_assist_rotation: missing spell {} ({}, priority {}), skipped", spellId, specName, priority);
-                continue;
+                TC_LOG_WARN("sql.sql", "northgate_assist_rotation: missing spell {} ({}, priority {}); keeping current rotations", spellId, specName, priority);
+                return;
             }
 
             AssistSpellDef def;
             def.spellId = spellId;
             def.kind = *kind;
             def.minLevel = minLevel;
+            def.learnLevel = learnLevel;
+            if (minLevel > levelCap)
+                TC_LOG_WARN("sql.sql", "northgate_assist_rotation: {} spell {} (priority {}) unlocks above the configured cap {}", specName, spellId, priority, levelCap);
             std::string_view invalidToken;
             if (!ParseConditions(conditions, def, invalidToken))
             {
-                TC_LOG_WARN("sql.sql", "northgate_assist_rotation: invalid condition '{}' ({}, priority {}, spell {}), skipped",
+                TC_LOG_WARN("sql.sql", "northgate_assist_rotation: invalid condition '{}' ({}, priority {}, spell {}); keeping current rotations",
                     invalidToken, specName, priority, spellId);
-                continue;
+                return;
             }
+
+            for (AssistCondition const& condition : def.conditions)
+                if ((condition.kind == AssistConditionKind::TargetMissingAura || condition.kind == AssistConditionKind::SelfMissingAura) &&
+                    !sSpellMgr->GetSpellInfo(condition.value, DIFFICULTY_NONE))
+                {
+                    TC_LOG_ERROR("sql.sql", "northgate_assist_rotation: unknown aura {} ({}, priority {}, spell {}); keeping current rotations",
+                        condition.value, specName, priority, spellId);
+                    return;
+                }
 
             def.opener = std::ranges::any_of(def.conditions, [](AssistCondition const& condition)
             {
@@ -357,11 +532,11 @@ namespace NorthgateAssist
             });
 
             // Reuse the companion's tuning for legacy spells. DB rows supply all priority, eligibility and unlock rules.
-            auto legacy = std::ranges::find_if(profile->fallbackSpells, [&](AssistSpellDef const& old)
+            auto legacy = std::ranges::find_if(profile->legacySpells, [&](AssistSpellDef const& old)
             {
                 return old.spellId == spellId && old.kind == *kind && old.opener == def.opener;
             });
-            if (legacy != profile->fallbackSpells.end())
+            if (legacy != profile->legacySpells.end())
             {
                 def.cooldownMs = legacy->cooldownMs;
                 def.minRange = legacy->minRange;
@@ -386,7 +561,10 @@ namespace NorthgateAssist
 
         for (AssistSpecProfile const& profile : GetAllSpecProfiles())
             if ((*rotations)[static_cast<size_t>(profile.spec)].empty())
-                TC_LOG_WARN("server.loading", "NorthgateAssist: no valid rotation rows for {}, using built-in rotation", profile.shortName);
+            {
+                TC_LOG_WARN("server.loading", "NorthgateAssist: missing rotation for {}; keeping current rotations", profile.shortName);
+                return;
+            }
 
         Rotations.store(rotations);
         TC_LOG_INFO("server.loading", ">> NorthgateAssist: loaded {} rotation rows", count);

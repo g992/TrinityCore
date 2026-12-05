@@ -4,7 +4,9 @@
 
 #include "AssistPairing.h"
 #include "DatabaseEnv.h"
-#include "DB2Structure.h"
+#include "DB2Stores.h"
+#include "SharedDefines.h"
+#include "SpellMgr.h"
 #include "DBCEnums.h"
 #include "Log.h"
 #include "Player.h"
@@ -19,12 +21,12 @@ namespace NorthgateAssist
 
     void AssistPairing::LoadPairings()
     {
-        _pairings.clear();
-
-        QueryResult result = WorldDatabase.Query("SELECT `OwnerClass`, `OwnerSpecID`, `CompanionSpec` FROM `northgate_assist_pairing`");
+        decltype(_pairings) pairings;
+        QueryResult result = WorldDatabase.Query(
+            "SELECT `OwnerClass`, `OwnerSpecID`, `CompanionSpec`, `KnownSpellID`, `KnownSpellCompanionSpec` FROM `northgate_assist_pairing`");
         if (!result)
         {
-            TC_LOG_INFO("server.loading", ">> NorthgateAssist: table northgate_assist_pairing is empty or missing, using built-in role defaults");
+            TC_LOG_INFO("server.loading", ">> NorthgateAssist: no pairing rows read; keeping current pairings");
             return;
         }
 
@@ -35,16 +37,26 @@ namespace NorthgateAssist
             uint32 ownerSpecId = fields[1].GetUInt32();
             std::string token = fields[2].GetString();
 
+            uint32 knownSpell = fields[3].GetUInt32();
+            std::string knownSpellToken = fields[4].GetString();
+
             std::optional<AssistSpec> spec = ParseSpecOrRole(token);
-            if (!spec)
+            std::optional<AssistSpec> knownSpellSpec = ParseSpecOrRole(knownSpellToken);
+            ChrSpecializationEntry const* ownerSpec = ownerSpecId ? sChrSpecializationStore.LookupEntry(ownerSpecId) : nullptr;
+            if (!spec || !ownerClass || ownerClass >= MAX_CLASSES ||
+                (ownerSpecId && (!ownerSpec || ownerSpec->ClassID != ownerClass)) ||
+                (knownSpell && (!knownSpellSpec || !sSpellMgr->GetSpellInfo(knownSpell, DIFFICULTY_NONE))) ||
+                (!knownSpell && !knownSpellToken.empty()))
             {
-                TC_LOG_ERROR("sql.sql", "northgate_assist_pairing: unknown CompanionSpec '{}' (OwnerClass {}, OwnerSpecID {}), skipped", token, ownerClass, ownerSpecId);
-                continue;
+                TC_LOG_ERROR("sql.sql", "northgate_assist_pairing: invalid pairing (OwnerClass {}, OwnerSpecID {}, CompanionSpec '{}', KnownSpellID {}, KnownSpellCompanionSpec '{}'); keeping current pairings",
+                    ownerClass, ownerSpecId, token, knownSpell, knownSpellToken);
+                return;
             }
 
-            _pairings[MakeKey(ownerClass, ownerSpecId)] = *spec;
+            pairings.emplace(MakeKey(ownerClass, ownerSpecId), PairingRule{ *spec, knownSpell, knownSpellSpec });
         } while (result->NextRow());
 
+        _pairings = std::move(pairings);
         TC_LOG_INFO("server.loading", ">> NorthgateAssist: loaded {} companion pairings", _pairings.size());
     }
 
@@ -111,13 +123,24 @@ namespace NorthgateAssist
         ChrSpecializationEntry const* specEntry = player->GetPrimarySpecializationEntry();
         uint32 specId = specEntry ? specEntry->ID : 0;
 
-        // 1. Exact spec row, 2. whole-class row (OwnerSpecID = 0)
-        if (specId)
-            if (auto itr = _pairings.find(MakeKey(ownerClass, specId)); itr != _pairings.end())
-                return itr->second;
+        auto matchPairing = [&](uint32 id) -> std::optional<AssistSpec>
+        {
+            auto itr = _pairings.find(MakeKey(ownerClass, id));
+            if (itr == _pairings.end())
+                return std::nullopt;
 
-        if (auto itr = _pairings.find(MakeKey(ownerClass, 0)); itr != _pairings.end())
-            return itr->second;
+            PairingRule const& rule = itr->second;
+            if (rule.knownSpellCompanion && player->HasSpell(rule.knownSpell))
+                return rule.knownSpellCompanion;
+
+            return rule.companion;
+        };
+
+        if (specId)
+            if (std::optional<AssistSpec> exact = matchPairing(specId))
+                return *exact;
+        if (std::optional<AssistSpec> byClass = matchPairing(0))
+            return *byClass;
 
         // 3. Built-in role fallback (also covers specs added after the table was seeded)
         if (!specEntry)

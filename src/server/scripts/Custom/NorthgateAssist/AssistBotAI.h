@@ -45,17 +45,20 @@ namespace NorthgateAssist
         void ResolveSpellDamage(SpellInfo const* spellInfo, int32& damage) const;
         void ResolvePeriodicDamage(uint32& damage) const;
         void ResolveHeal(Unit const* receiver, uint32& gain) const;
+        AssistPassiveModifiers GetPassiveModifiers() const;
         bool IsTank() const { return GetProfile().role == AssistRole::Tank; }
 
         // ScriptedAI overrides
         void Reset() override;
         void UpdateAI(uint32 diff) override;
-        void CorpseRemoved(uint32& respawnDelay) override;
+        void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType type, SpellInfo const* spellInfo) override;
+        void ModifyHealDone(Unit const* receiver, uint32& amount) override;
+        void JustDied(Unit* killer) override;
         void OnDespawn() override;
         void MoveInLineOfSight(Unit* /*who*/) override { } // Never auto-aggro passively
 
     private:
-        void ClearOwnerVirtualParty();
+        void RemoveFromOwnerVirtualParty();
         void TickCooldowns(uint32 diff);
         bool UpdateStealth(Player* owner, bool ownerEngaged);
         void EnterStealth();
@@ -69,8 +72,8 @@ namespace NorthgateAssist
         void DealScaledHeal(Unit* target, uint32 amount, SpellInfo const* spellInfo, AssistSquad* squad);
         void ApplyAtonement(uint32 damageDone, AssistSquad* squad);
 
-        uint32 EstimateHealAmount(AssistSpellDef const& def, Unit const* target) const;
-        uint32 EstimateDamageAmount(AssistSpellDef const& def) const;
+        uint32 EstimateHealAmount(AssistSpellDef const& def, Unit const* target, float actionBudget) const;
+        uint32 EstimateDamageAmount(AssistSpellDef const& def, float actionBudget) const;
 
         ObjectGuid _ownerGuid;
         AssistSpec _spec = AssistSpec::WarriorFury;

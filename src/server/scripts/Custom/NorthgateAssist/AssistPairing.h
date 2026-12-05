@@ -62,7 +62,14 @@ namespace NorthgateAssist
 
         static uint64 MakeKey(uint8 ownerClass, uint32 ownerSpecId) { return (uint64(ownerClass) << 32) | ownerSpecId; }
 
-        std::unordered_map<uint64, AssistSpec> _pairings;
+        struct PairingRule
+        {
+            AssistSpec companion;
+            uint32 knownSpell;
+            std::optional<AssistSpec> knownSpellCompanion;
+        };
+
+        std::unordered_map<uint64, PairingRule> _pairings;
         std::unordered_map<ObjectGuid, CompanionChoice> _choices;
         std::unordered_map<uint8, std::vector<AssistAppearance>> _appearances; // by AssistSpec
     };

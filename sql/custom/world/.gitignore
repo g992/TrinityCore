@@ -1,2 +1,3 @@
 *.sql
 !northgate_assist_rotation.sql
+!northgate_assist_passive.sql
