@@ -26,6 +26,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace NorthgateAssist
 {
@@ -43,14 +44,12 @@ namespace NorthgateAssist
         };
 
         constexpr auto ZonePetBuildBudget = std::chrono::milliseconds(1);
-        constexpr auto ZonePetQueryTimeout = std::chrono::seconds(60);
         constexpr auto ZonePetIndexTimeout = std::chrono::minutes(2);
         using ZonePetClock = std::chrono::steady_clock;
 
         enum class ZonePetIndexState
         {
             NotStarted,
-            Querying,
             Indexing,
             Ready,
             Failed
@@ -76,11 +75,10 @@ namespace NorthgateAssist
         // The world tick builds the index after the map workers have joined their update.
         std::unordered_map<SpawnPhaseKey, PhaseShift, TupleHash> SpawnPhases;
         std::unordered_map<ZoneKey, BeastBucket, TupleHash> ZoneBeasts;
-        std::optional<QueryCallback> ZonePetQuery;
-        QueryResult ZonePetRows;
+        std::vector<ObjectGuid::LowType> ZonePetSpawns;
         ZonePetIndexState ZonePetState = ZonePetIndexState::NotStarted;
         ZonePetClock::time_point ZonePetBuildStarted;
-        ZonePetClock::time_point ZonePetStageDeadline;
+        ZonePetClock::time_point ZonePetIndexDeadline;
         ZonePetClock::time_point ZonePetBuildFinished;
         char const* ZonePetFailure = nullptr;
         uint64 ZonePetRowsProcessed = 0;
@@ -203,7 +201,7 @@ namespace NorthgateAssist
             return { DefaultBeast(owner), 0 };
         }
 
-        uint32 StoredSpawnZone(uint16 zoneId, uint16 areaId, uint32 map, uint32 terrain)
+        uint32 StoredSpawnZone(uint32 zoneId, uint32 areaId, uint32 map, uint32 terrain)
         {
             auto areaOnMap = [&](uint32 id) -> AreaTableEntry const*
             {
@@ -225,11 +223,10 @@ namespace NorthgateAssist
             return 0;
         }
 
-        void IndexZonePetSpawn(Field const* row)
+        void IndexZonePetSpawn(ObjectGuid::LowType guid)
         {
-            ObjectGuid::LowType guid = row[0].GetUInt64();
             CreatureData const* spawn = sObjectMgr->GetCreatureData(guid);
-            if (!spawn || !spawn->dbData || spawn->poolId || spawn->spawnTrackingData ||
+            if (!spawn || !spawn->dbData || spawn->hasGameEvent || spawn->poolId || spawn->spawnTrackingData ||
                 !spawn->spawnGroupData || !(spawn->spawnGroupData->flags & SPAWNGROUP_FLAG_SYSTEM))
                 return;
 
@@ -239,7 +236,7 @@ namespace NorthgateAssist
                 return;
 
             uint32 terrain = spawn->terrainSwapMap >= 0 ? uint32(spawn->terrainSwapMap) : spawn->mapId;
-            uint64 location = StoredSpawnZone(row[1].GetUInt16(), row[2].GetUInt16(), spawn->mapId, terrain);
+            uint64 location = StoredSpawnZone(spawn->zoneId, spawn->areaId, spawn->mapId, terrain);
             if (!location)
             {
                 float x = spawn->spawnPoint.GetPositionX();
@@ -277,7 +274,6 @@ namespace NorthgateAssist
             switch (ZonePetState)
             {
                 case ZonePetIndexState::NotStarted: return "not started";
-                case ZonePetIndexState::Querying:   return "querying";
                 case ZonePetIndexState::Indexing:   return "indexing";
                 case ZonePetIndexState::Ready:      return "ready";
                 case ZonePetIndexState::Failed:     return "failed";
@@ -306,24 +302,9 @@ namespace NorthgateAssist
                 "NorthgateAssist: hunter pet index failed while {} after {} ms ({} of {} rows, {} candidates, {} buckets): {}{}{}",
                 stage, GetZonePetElapsedMs(), ZonePetRowsProcessed, ZonePetRowsTotal, ZonePetCandidates,
                 ZonePetBuckets, reason, *detail ? ": " : "", detail);
-            ZonePetQuery.reset();
-            ZonePetRows.reset();
+            std::vector<ObjectGuid::LowType>().swap(ZonePetSpawns);
             ZoneBeasts.clear();
             SpawnPhases.clear();
-        }
-
-        void StartAssistZonePetIndex()
-        {
-            ZonePetBuildStarted = ZonePetClock::now();
-            ZonePetStageDeadline = ZonePetBuildStarted + ZonePetQueryTimeout;
-            ZonePetState = ZonePetIndexState::Querying;
-            // CreatureData omits zone/area and event membership. Read them on a DB worker.
-            ZonePetQuery.emplace(WorldDatabase.AsyncQuery(
-                "SELECT c.guid, c.zoneId, c.areaId FROM creature c "
-                "JOIN creature_template ct ON ct.entry = c.id AND ct.type = 1 "
-                "WHERE NOT EXISTS (SELECT 1 FROM game_event_creature e WHERE e.guid = c.guid)")
-                .WithCallback([](QueryResult result) { ZonePetRows = std::move(result); }));
-            TC_LOG_INFO("server.worldserver", "NorthgateAssist: querying world database for hunter pet spawns");
         }
 
         uint32 GetRangedStrike(uint32 entry)
@@ -428,69 +409,71 @@ namespace NorthgateAssist
         }
     }
 
+    void StartAssistZonePetIndex()
+    {
+        if (ZonePetState != ZonePetIndexState::NotStarted)
+            return;
+
+        ZonePetBuildStarted = ZonePetClock::now();
+        ZonePetState = ZonePetIndexState::Indexing;
+        try
+        {
+            // Snapshot IDs at startup so edits to the spawn store cannot invalidate an iterator between ticks.
+            for (auto const& [guid, spawn] : sObjectMgr->GetAllCreatureData())
+            {
+                if (!spawn.dbData || spawn.hasGameEvent)
+                    continue;
+
+                CreatureTemplate const* source = sObjectMgr->GetCreatureTemplate(spawn.id);
+                if (source && source->type == CREATURE_TYPE_BEAST)
+                    ZonePetSpawns.push_back(guid);
+            }
+
+            ZonePetRowsTotal = ZonePetSpawns.size();
+            if (ZonePetSpawns.empty())
+            {
+                FailZonePetIndex("no cached beast spawns");
+                return;
+            }
+
+            ZonePetIndexDeadline = ZonePetClock::now() + ZonePetIndexTimeout;
+            TC_LOG_INFO("server.worldserver", "NorthgateAssist: indexing {} cached hunter pet spawn rows", ZonePetRowsTotal);
+        }
+        catch (std::exception const& error)
+        {
+            FailZonePetIndex("exception while collecting cached beast spawns", error.what());
+        }
+        catch (...)
+        {
+            FailZonePetIndex("unknown exception while collecting cached beast spawns");
+        }
+    }
+
     void UpdateAssistZonePetIndex()
     {
-        if (ZonePetState == ZonePetIndexState::Ready || ZonePetState == ZonePetIndexState::Failed)
+        if (ZonePetState != ZonePetIndexState::Indexing)
             return;
 
         try
         {
-            if (ZonePetState == ZonePetIndexState::NotStarted)
-                StartAssistZonePetIndex();
-
-            if (ZonePetState == ZonePetIndexState::Querying)
-            {
-                // Poll the DB worker's future here so a timeout can also discard its callback.
-                if (!ZonePetQuery->InvokeIfReady())
-                {
-                    if (ZonePetClock::now() >= ZonePetStageDeadline)
-                        FailZonePetIndex("world database query timed out");
-                    return;
-                }
-
-                ZonePetQuery.reset();
-                if (!ZonePetRows)
-                {
-                    // The ad hoc query API returns null for both SQL errors and empty results.
-                    FailZonePetIndex("world database query failed or returned no spawn rows");
-                    return;
-                }
-
-                ZonePetRowsTotal = ZonePetRows->GetRowCount();
-                ZonePetState = ZonePetIndexState::Indexing;
-                ZonePetStageDeadline = ZonePetClock::now() + ZonePetIndexTimeout;
-                TC_LOG_INFO("server.worldserver", "NorthgateAssist: indexing {} hunter pet spawn rows", ZonePetRowsTotal);
-            }
-
             auto now = ZonePetClock::now();
-            if (now >= ZonePetStageDeadline)
+            if (now >= ZonePetIndexDeadline)
             {
                 FailZonePetIndex("indexing spawn rows timed out");
                 return;
             }
 
-            // Start the slice after the query handoff and process at least one row per tick.
             auto sliceDeadline = now + ZonePetBuildBudget;
             do
             {
-                IndexZonePetSpawn(ZonePetRows->Fetch());
+                IndexZonePetSpawn(ZonePetSpawns[ZonePetRowsProcessed]);
                 ++ZonePetRowsProcessed;
-                if (!ZonePetRows->NextRow())
-                {
-                    ZonePetRows.reset();
-                    break;
-                }
-            } while (ZonePetClock::now() < sliceDeadline);
+            } while (ZonePetRowsProcessed < ZonePetRowsTotal && ZonePetClock::now() < sliceDeadline);
 
-            if (ZonePetRows)
+            if (ZonePetRowsProcessed < ZonePetRowsTotal)
                 return;
 
-            if (ZonePetRowsProcessed != ZonePetRowsTotal)
-            {
-                FailZonePetIndex("world database result ended before all spawn rows were read");
-                return;
-            }
-
+            std::vector<ObjectGuid::LowType>().swap(ZonePetSpawns);
             ZonePetBuildFinished = ZonePetClock::now();
             ZonePetState = ZonePetIndexState::Ready;
             TC_LOG_INFO("server.worldserver", "NorthgateAssist: indexed {} hunter candidates in {} zone/grid buckets in {} ms ({} rows){}",

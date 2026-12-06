@@ -614,6 +614,9 @@ struct CreatureData : public SpawnData
     Optional<uint32> unit_flags;                                  // enum UnitFlags mask values
     Optional<uint32> unit_flags2;                                 // enum UnitFlags2 mask values
     Optional<uint32> unit_flags3;                                 // enum UnitFlags3 mask values
+    uint32 zoneId = 0;
+    uint32 areaId = 0;
+    bool hasGameEvent = false;
 };
 
 struct CreatureModelInfo

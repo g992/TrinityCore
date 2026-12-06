@@ -26,6 +26,7 @@ namespace NorthgateAssist
         std::array<uint32, 5> sampleEntries{};
     };
 
+    void StartAssistZonePetIndex();
     void UpdateAssistZonePetIndex();
     AssistZonePetIndexStatus GetAssistZonePetIndexStatus(Player const& player);
     void LoadAssistDefaultPets();

@@ -42,6 +42,7 @@ namespace
         void OnStartup() override
         {
             LogAssistCatalog(AssistPairing::Instance().CountMissingPairings());
+            StartAssistZonePetIndex();
         }
 
         void OnUpdate(uint32 diff) override
