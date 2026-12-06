@@ -918,6 +918,75 @@ namespace NorthgateAssist
                     },
                     { { 8936, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f, false, 5, {}, 3 }, { 5176, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f, false, 1, {}, 1 } },
                     true
+                },
+                {
+                    AssistSpec::EvokerDevastation, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 38,
+                    "deva", "Пробудитель Опустошение (РДД)",
+                    18.0f, 0.87f, 13, 0, 0.0f,
+                    ChrSpecialization::EvokerDevastation, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 363916, K::Defensive, 90000, 0.0f, 0.0f, 45.0f },
+                        { 351338, K::Interrupt, 40000, 0.0f, 25.0f },
+                        { 375087, K::Cooldown, 120000, 0.0f, 25.0f },
+                        { 357208, K::DamageAoe, 30000, 0.0f, 25.0f, 100.0f, 2, 1.10f },
+                        { 359073, K::DamageAoe, 30000, 0.0f, 25.0f, 100.0f, 2, 1.18f },
+                        { 357211, K::DamageAoe, 0, 0.0f, 25.0f, 100.0f, 3, 0.94f },
+                        { 362969, K::DamageAoe, 0, 0.0f, 25.0f, 100.0f, 2, 0.68f },
+                        { 357208, K::DamageSingle, 30000, 0.0f, 25.0f, 100.0f, 1, 1.15f },
+                        { 359073, K::DamageSingle, 30000, 0.0f, 25.0f, 100.0f, 1, 1.26f },
+                        { 356995, K::DamageSingle, 0, 0.0f, 25.0f, 100.0f, 1, 1.65f },
+                        { 361469, K::DamageSingle, 0, 0.0f, 25.0f },
+                    },
+                    { { 361469, K::DamageSingle, 0, 0.0f, 25.0f } },
+                    true
+                },
+                {
+                    AssistSpec::EvokerPreservation, AssistRole::Healer, CREATURE_ENTRY_BASE + 39,
+                    "pres", "Пробудитель Хранение (Хил)",
+                    18.0f, 0.94f, 13, 0, 0.0f,
+                    ChrSpecialization::EvokerPreservation, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 363916, K::Defensive, 90000, 0.0f, 0.0f, 45.0f },
+                        { 361195, K::HealEmergency, 24000, 0.0f, 25.0f, 40.0f, 1, 1.48f },
+                        { 355936, K::HealAoe, 30000, 0.0f, 25.0f, 80.0f, 3, 1.20f },
+                        { 366155, K::HealHot, 1500, 0.0f, 25.0f, 94.0f, 1, 0.95f },
+                        { 364343, K::HealDirect, 6000, 0.0f, 25.0f, 80.0f, 1, 0.72f },
+                        { 361509, K::HealDirect, 2200, 0.0f, 25.0f, 85.0f, 1, 1.0f },
+                        { 11642, K::HealDirect, 0, 0.0f, 25.0f, 85.0f, 1, 0.72f },
+                        { 360823, K::Dispel, 8000, 0.0f, 25.0f },
+                        { 374251, K::Dispel, 60000, 0.0f, 25.0f },
+                        { 361227, K::Resurrect, 10000, 0.0f, 25.0f, 0.0f },
+                        { 357208, K::DamageAoe, 30000, 0.0f, 25.0f, 100.0f, 2, 1.0f },
+                        { 362969, K::DamageAoe, 0, 0.0f, 25.0f, 100.0f, 2, 0.65f },
+                        { 361469, K::DamageSingle, 0, 0.0f, 25.0f },
+                    },
+                    {
+                        { 11642, K::HealDirect, 0, 0.0f, 25.0f, 85.0f, 1, 0.72f },
+                        { 361469, K::DamageSingle, 0, 0.0f, 25.0f }
+                    },
+                    true
+                },
+                {
+                    AssistSpec::EvokerAugmentation, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 40,
+                    "aug", "Пробудитель Насыщение (Поддержка)",
+                    18.0f, 0.90f, 13, 0, 0.0f,
+                    ChrSpecialization::EvokerAugmentation, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 363916, K::Defensive, 90000, 0.0f, 0.0f, 45.0f },
+                        { 351338, K::Interrupt, 40000, 0.0f, 25.0f },
+                        { 395152, K::Cooldown, 30000, 0.0f, 25.0f },
+                        { 360827, K::Cooldown, 30000, 0.0f, 25.0f },
+                        { 396286, K::DamageAoe, 40000, 0.0f, 25.0f, 100.0f, 2, 1.21f },
+                        { 357208, K::DamageAoe, 30000, 0.0f, 25.0f, 100.0f, 2, 1.07f },
+                        { 395160, K::DamageAoe, 0, 0.0f, 25.0f, 100.0f, 3, 1.09f },
+                        { 362969, K::DamageAoe, 0, 0.0f, 25.0f, 100.0f, 2, 0.65f },
+                        { 396286, K::DamageSingle, 40000, 0.0f, 25.0f, 100.0f, 1, 1.25f },
+                        { 357208, K::DamageSingle, 30000, 0.0f, 25.0f, 100.0f, 1, 1.10f },
+                        { 395160, K::DamageSingle, 0, 0.0f, 25.0f, 100.0f, 1, 1.16f },
+                        { 361469, K::DamageSingle, 0, 0.0f, 25.0f },
+                    },
+                    { { 361469, K::DamageSingle, 0, 0.0f, 25.0f } },
+                    true
                 }
             };
             return profiles;
@@ -987,6 +1056,10 @@ namespace NorthgateAssist
             if (char const* issue = GetStageFourProfileIssue(profile))
                 return issue;
 
+        if (IsEvoker(profile.spec))
+            if (char const* issue = GetEvokerProfileIssue(profile))
+                return issue;
+
         if (profile.dataBacked)
         {
             auto rotations = Rotations.load();
@@ -995,6 +1068,47 @@ namespace NorthgateAssist
         }
 
         return nullptr;
+    }
+
+    void LogAssistCatalog(uint32 missingPairings)
+    {
+        auto rotations = Rotations.load();
+        auto passives = Passives.load();
+        uint32 specs = 0, rotationSpecs = 0, rotationRows = 0, passiveSpecs = 0, templates = 0;
+        uint32 missing = missingPairings;
+        for (AssistSpecProfile const& profile : GetAllSpecProfiles())
+        {
+            size_t index = static_cast<size_t>(profile.spec);
+            bool hasRotation = rotations && !(*rotations)[index].empty();
+            bool hasPassive = passives && (*passives)[index].rampStart;
+            CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(profile.creatureEntry);
+            bool hasTemplate = creature && !creature->Models.empty() &&
+                sObjectMgr->GetScriptName(creature->ScriptID) == "npc_northgate_assist";
+            if (char const* issue = GetSpecProfileIssue(profile))
+            {
+                TC_LOG_ERROR("server.loading", "NorthgateAssist: {} (creature_template {}): {}", profile.shortName, profile.creatureEntry, issue);
+                if (hasRotation && hasTemplate)
+                    ++missing;
+            }
+            else
+                ++specs;
+            if (hasRotation)
+            {
+                ++rotationSpecs;
+                rotationRows += uint32((*rotations)[index].size());
+            }
+            if (hasPassive)
+                ++passiveSpecs;
+            if (hasTemplate)
+                ++templates;
+            missing += !hasRotation + !hasPassive + !hasTemplate;
+        }
+
+        uint32 expected = uint32(AssistSpec::Count);
+        uint32 registered = uint32(GetAllSpecProfiles().size());
+        missing += registered > expected ? registered - expected : expected - registered;
+        TC_LOG_INFO("server.loading", ">> NorthgateAssist catalog: specs {}/{}, rotations {}/{} ({} rows), passives {}/{}, templates {}/{}, missing items {} (pairings {})",
+            specs, expected, rotationSpecs, expected, rotationRows, passiveSpecs, expected, templates, expected, missing, missingPairings);
     }
 
     void LoadAssistPassives()
@@ -1125,6 +1239,11 @@ namespace NorthgateAssist
                 TC_LOG_WARN("sql.sql", "northgate_assist_rotation: missing spell {} ({}, priority {}); keeping current rotations", spellId, specName, priority);
                 return;
             }
+            if (IsEvoker(profile->spec) && info->IsEmpowerSpell() && !IsEvokerEmpowerAction(profile->spec, spellId, *kind))
+            {
+                TC_LOG_WARN("sql.sql", "northgate_assist_rotation: unsupported empower action {} ({}, priority {}); keeping current rotations", spellId, specName, priority);
+                return;
+            }
 
             AssistSpellDef def;
             def.spellId = spellId;
@@ -1168,6 +1287,11 @@ namespace NorthgateAssist
                 def.minRange = legacy->minRange;
                 def.maxRange = legacy->maxRange;
                 def.powerMultiplier = legacy->powerMultiplier;
+                if (std::ranges::none_of(def.conditions, [](AssistCondition const& condition)
+                    { return condition.kind == AssistConditionKind::TargetHp || condition.kind == AssistConditionKind::SelfHp; }))
+                    def.hpThresholdPct = legacy->hpThresholdPct;
+                if (std::ranges::none_of(def.conditions, [](AssistCondition const& condition) { return condition.kind == AssistConditionKind::Enemies; }))
+                    def.minTargets = legacy->minTargets;
             }
             else
             {

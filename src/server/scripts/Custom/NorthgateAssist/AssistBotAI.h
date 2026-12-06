@@ -10,10 +10,12 @@
 #include "ObjectGuid.h"
 #include "ScriptedCreature.h"
 #include <array>
+#include <list>
 #include <unordered_map>
 #include <utility>
 
 class Player;
+class Spell;
 class SpellInfo;
 class Unit;
 struct CastSpellExtraArgs;
@@ -60,6 +62,12 @@ namespace NorthgateAssist
         void UpdateAI(uint32 diff) override;
         void OnSpellCast(SpellInfo const* spell) override;
         void OnSpellFailed(SpellInfo const* spell) override;
+        void OnChannelFinished(SpellInfo const* spell) override;
+        void AdvanceEmpower(Spell& spell, int32 rank);
+        void ReleaseEmpower(Spell& spell, int32 rank);
+        void PrepareFireBreathImpact(Spell& spell);
+        void FilterEvokerImpact(std::list<WorldObject*>& targets, uint32 spellId) const;
+        void RecordEbonMightDamage(Unit const& attacker, Unit const& victim, uint32 damage);
         void SpellHitTarget(WorldObject* target, SpellInfo const* spell) override;
         void DamageDealt(Unit* victim, uint32& damage, DamageEffectType type) override;
         void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType type, SpellInfo const* spellInfo) override;
@@ -100,8 +108,21 @@ namespace NorthgateAssist
         void DeferStagger(Unit const* attacker, uint32& damage, DamageEffectType type, SpellInfo const* spell);
         float StageFourDamageFactor(uint32 spellId) const;
 
+        void ResetEvoker();
+        void TickEvoker(uint32 diff);
+        void MaintainEvokerDisplay(bool inCombat);
+        bool CanUseEvokerResource(uint32 spellId) const;
+        void OnEvokerCast(uint32 spellId);
+        void OnEvokerHit(uint32 spellId);
+        void StartEmpower(AssistSpellDef const& def, Unit& target, uint32 damage, uint32 heal, uint32 enemies);
+        void CancelEmpower();
+        Unit* GetEmpowerTarget() const;
+        bool TryAugmentationBuff(uint32 spellId, AssistSquad* squad);
+        void UpdateAugmentation();
+        void ClearAugmentation();
+
         void PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee);
-        bool TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal);
+        bool TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal, uint32 enemyCount = 0);
         void ApplyLevelAppearance(uint8 level);
         uint32 DealScaledDamage(Unit* target, uint32 amount, SpellInfo const* spellInfo);
         void DealScaledHeal(Unit* target, uint32 amount, SpellInfo const* spellInfo, AssistSquad* squad);
@@ -188,6 +209,32 @@ namespace NorthgateAssist
         ObjectGuid _lifebloomTarget;
         mutable uint32 _periodicBudgetStart = 0;
         mutable uint32 _periodicBudget = 0;
+
+        struct EmpowerHold
+        {
+            uint32 spell = 0;
+            ObjectGuid target;
+            Position origin;
+            float range = 0.0f;
+            uint32 damage = 0;
+            uint32 heal = 0;
+            uint8 rank = 0;
+            bool area = false;
+        };
+        EmpowerHold _empower;
+        uint32 _essenceTimer = 0;
+        uint32 _essenceBurstTimer = 0;
+        uint32 _lastEvokerBuilder = 0;
+        uint8 _essence = 5;
+        uint8 _essenceBuilders = 0;
+        bool _inVisage = false;
+
+        std::array<ObjectGuid, 2> _ebonMightTargets{};
+        ObjectGuid _scalesTarget;
+        ObjectGuid _supportVictim;
+        uint32 _supportCredit = 0;
+        uint32 _supportBudgetStart = 0;
+        uint32 _supportBudgetUsed = 0;
 
         std::unordered_map<uint32, uint32> _spellCooldowns;
     };

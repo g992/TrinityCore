@@ -28,6 +28,7 @@
 #include "Player.h"
 #include "Random.h"
 #include "SpellAuras.h"
+#include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "ThreatManager.h"
@@ -316,6 +317,7 @@ namespace NorthgateAssist
     {
         _summons.Clear();
         ResetStageFour();
+        ResetEvoker();
         _runes.fill(0);
         _runeLanes.fill(0);
         _focusTimer = 0;
@@ -536,11 +538,17 @@ namespace NorthgateAssist
         AssistConfig const& cfg = AssistManager::Instance().GetConfig();
         // An average heal restores ~13% of the target's health (like a mid-geared player's Flash Heal)
         uint64 maxHp = target ? target->GetMaxHealth() : me->GetMaxHealth();
+        if (_spec == AssistSpec::EvokerPreservation && target && (def.spellId == 361195 || def.spellId == 361509) &&
+            target->HasAura(364343, me->GetGUID()))
+            actionBudget *= 1.20f;
         return std::max<uint32>(1, static_cast<uint32>(static_cast<double>(maxHp) * 0.13 * def.powerMultiplier * cfg.healScale * actionBudget));
     }
 
     uint32 AssistBotAI::EstimateDamageAmount(AssistSpellDef const& def, float actionBudget) const
     {
+        if (_spec == AssistSpec::EvokerAugmentation && std::ranges::any_of(_ebonMightTargets,
+            [](ObjectGuid guid) { return !guid.IsEmpty(); }))
+            actionBudget *= AugmentationPersonalShare;
         return std::max<uint32>(1, static_cast<uint32>(_abilityDamage * def.powerMultiplier * actionBudget * frand(0.9f, 1.1f)));
     }
 
@@ -596,7 +604,7 @@ namespace NorthgateAssist
         _scripted = false;
     }
 
-    bool AssistBotAI::TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal)
+    bool AssistBotAI::TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal, uint32 enemyCount)
     {
         if (!spellInfo || !target)
             return false;
@@ -612,6 +620,11 @@ namespace NorthgateAssist
         uint32 castTime = spellInfo->CalcCastTime();
         if (spellInfo->IsChanneled())
             castTime = std::max<uint32>(castTime, static_cast<uint32>(std::max(0, spellInfo->GetMaxDuration())));
+
+        if (IsEvoker(_spec) && spellInfo->IsEmpowerSpell())
+            StartEmpower(def, *target, pendingDamage, pendingHeal, enemyCount);
+        if (IsEvoker(_spec) && spellInfo->Id == 356995)
+            castTime = 3000;
 
         _rapidFireHits = def.spellId == 257044 ? 6 : 0;
         _deathStrikeHitPending = def.spellId == 49998;
@@ -672,6 +685,8 @@ namespace NorthgateAssist
             if (stageFour)
                 CancelStageFourCast(spellInfo->Id);
             _classAction = 0;
+            if (_empower.spell == spellInfo->Id)
+                _empower = {};
             return false;
         }
         return true;
@@ -746,15 +761,16 @@ namespace NorthgateAssist
     {
         if (_scripted)
             return;
-        // DoT ticks: about a quarter of an average ability per tick
-        damage = std::min<uint32>(damage, static_cast<uint32>(_abilityDamage * 0.25f) + 1);
+        // Evoker spenders carry their channel budget in periodic base points.
+        float tickCap = IsEvoker(_spec) ? 0.65f : 0.25f;
+        damage = std::min<uint32>(damage, static_cast<uint32>(_abilityDamage * tickCap) + 1);
         if (UsesStageFourCombat(_spec))
         {
             uint32 now = GameTime::GetGameTimeMS();
             if (now - _periodicBudgetStart >= IN_MILLISECONDS)
             {
                 _periodicBudgetStart = now;
-                _periodicBudget = static_cast<uint32>(_abilityDamage * 0.55f) + 1;
+                _periodicBudget = static_cast<uint32>(_abilityDamage * (IsEvoker(_spec) ? 0.82f : 0.55f)) + 1;
             }
             damage = std::min(damage, _periodicBudget);
             _periodicBudget -= damage;
@@ -1086,7 +1102,7 @@ namespace NorthgateAssist
 
     bool AssistBotAI::CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad, uint32 enemyCount)
     {
-        if (!target || IsOnGcd() || me->GetLevel() < def.minLevel || _spellCooldowns.contains(def.spellId))
+        if (!target || _empower.spell || IsOnGcd() || me->GetLevel() < def.minLevel || _spellCooldowns.contains(def.spellId))
             return false;
 
         if ((def.opener && !_stealthed) || target->GetHealthPct() > def.hpThresholdPct ||
@@ -1104,6 +1120,8 @@ namespace NorthgateAssist
         SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(def.spellId, DIFFICULTY_NONE);
         bool dataBacked = GetProfile().dataBacked;
         if ((dataBacked || UsesFocus(_spec)) && (!spellInfo || !CanUseResource(def.spellId, target)))
+            return false;
+        if (IsEvoker(_spec) && me->GetSpellHistory()->IsSchoolLocked(spellInfo->GetSchoolMask()))
             return false;
 
         AssistConfig const& cfg = AssistManager::Instance().GetConfig();
@@ -1129,11 +1147,21 @@ namespace NorthgateAssist
 
         auto cast = [&](Unit* recipient, uint32 damage = 0, uint32 heal = 0)
         {
-            if (TryRealCast(def, spellInfo, recipient, damage, heal))
+            if (TryRealCast(def, spellInfo, recipient, damage, heal, enemyCount))
                 return true;
             _spellCooldowns[def.spellId] = 1000;
             return false;
         };
+
+        if (_spec == AssistSpec::EvokerAugmentation && def.kind == AssistSpellKind::Cooldown &&
+            (def.spellId == AugmentationEbonMight || def.spellId == 360827))
+        {
+            bool applied = TryAugmentationBuff(def.spellId, squad);
+            _spellCooldowns[def.spellId] = applied ? def.cooldownMs : 1000;
+            if (applied)
+                _gcdTimer = actionGcd;
+            return applied;
+        }
 
         bool stageFour = UsesStageFourCombat(_spec);
         if (stageFour)
@@ -1393,6 +1421,7 @@ namespace NorthgateAssist
     {
         _summons.Clear();
         ResetStageFour();
+        ResetEvoker();
         ClearBeacon();
         RemoveFromOwnerVirtualParty();
     }
@@ -1401,6 +1430,7 @@ namespace NorthgateAssist
     {
         _summons.Clear();
         ResetStageFour();
+        ResetEvoker();
         ClearBeacon();
         RemoveFromOwnerVirtualParty();
     }
@@ -1408,6 +1438,8 @@ namespace NorthgateAssist
     void AssistBotAI::UpdateAI(uint32 diff)
     {
         TickCooldowns(diff);
+        if (IsEvoker(_spec))
+            TickEvoker(diff);
 
         if (!me->IsAlive())
             return;
@@ -1462,6 +1494,11 @@ namespace NorthgateAssist
         // 2. Passive mode: cease combat and follow owner
         if (squad->GetMode() == AssistMode::Passive)
         {
+            if (IsEvoker(_spec))
+            {
+                ClearAugmentation();
+                MaintainEvokerDisplay(false);
+            }
             if (stageFour)
             {
                 _summons.ClearTimed();
@@ -1478,6 +1515,12 @@ namespace NorthgateAssist
         }
 
         std::vector<Unit*> enemies = squad->GetCombatEnemies(owner, IsTank());
+        if (IsEvoker(_spec))
+        {
+            MaintainEvokerDisplay(!enemies.empty() || casting);
+            if (_spec == AssistSpec::EvokerAugmentation)
+                UpdateAugmentation();
+        }
         if (stageFour && !casting)
             MaintainForm(!enemies.empty(), owner->HasStealthAura() || owner->HasInvisibilityAura());
 

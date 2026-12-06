@@ -60,6 +60,16 @@ namespace NorthgateAssist
         TC_LOG_INFO("server.loading", ">> NorthgateAssist: loaded {} companion pairings", _pairings.size());
     }
 
+    uint32 AssistPairing::CountMissingPairings() const
+    {
+        uint32 missing = 0;
+        for (AssistSpecProfile const& profile : GetAllSpecProfiles())
+            missing += !_pairings.contains(MakeKey(profile.unitClass, uint32(profile.specialization)));
+        for (uint8 ownerClass = 1; ownerClass < MAX_CLASSES; ++ownerClass)
+            missing += !_pairings.contains(MakeKey(ownerClass, 0));
+        return missing;
+    }
+
     void AssistPairing::LoadAppearances()
     {
         _appearances.clear();

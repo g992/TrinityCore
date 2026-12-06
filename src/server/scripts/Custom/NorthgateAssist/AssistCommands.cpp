@@ -17,6 +17,7 @@
 #include "Player.h"
 #include "RBAC.h"
 #include "ScriptMgr.h"
+#include "SpellAuras.h"
 #include <algorithm>
 #include <cctype>
 #include <limits>
@@ -33,9 +34,14 @@ namespace
     public:
         northgate_assist_worldscript() : WorldScript("northgate_assist_worldscript") { }
 
-        void OnConfigLoad(bool /*reload*/) override
+        void OnConfigLoad(bool reload) override
         {
-            AssistManager::Instance().LoadConfig();
+            AssistManager::Instance().LoadConfig(reload);
+        }
+
+        void OnStartup() override
+        {
+            LogAssistCatalog(AssistPairing::Instance().CountMissingPairings());
         }
 
         void OnUpdate(uint32 diff) override
@@ -120,17 +126,22 @@ namespace
         {
             if (!damage)
                 return;
-            AssistBotAI* ai = GetAssistAI(attacker);
-            if (!ai)
-                return;
+            if (AssistBotAI* ai = GetAssistAI(attacker))
+            {
+                float modifier = ai->GetPassiveModifiers().damageDone;
+                if (modifier != 1.0f)
+                    damage = static_cast<uint32>(std::clamp<double>(damage * static_cast<double>(modifier), 1.0, std::numeric_limits<uint32>::max()));
 
-            float modifier = ai->GetPassiveModifiers().damageDone;
-            if (modifier != 1.0f)
-                damage = static_cast<uint32>(std::clamp<double>(damage * static_cast<double>(modifier), 1.0, std::numeric_limits<uint32>::max()));
+                // Tank stance: every point of tank damage is worth 4x threat.
+                if (ai->IsTank() && victim && attacker != victim && victim->CanHaveThreatList())
+                    victim->GetThreatManager().AddThreat(attacker, static_cast<float>(damage) * 3.0f, nullptr, true, true);
+            }
 
-            // Tank stance: every point of tank damage is worth 4x threat.
-            if (ai->IsTank() && victim && attacker != victim && victim->CanHaveThreatList())
-                victim->GetThreatManager().AddThreat(attacker, static_cast<float>(damage) * 3.0f, nullptr, true, true);
+            if (attacker && victim && attacker != victim && !victim->IsControlledByPlayer() &&
+                attacker->HasAuraType(SPELL_AURA_MOD_SUPPORT_STAT))
+                if (Aura const* aura = attacker->GetAura(AugmentationEbonMight))
+                    if (AssistBotAI* evoker = GetAssistAI(aura->GetCaster()))
+                        evoker->RecordEbonMightDamage(*attacker, *victim, uint32(std::min<uint64>(damage, victim->GetHealth())));
         }
     };
 
@@ -548,6 +559,7 @@ void AddSC_northgate_assist()
     new northgate_assist_playerscript();
     new npc_northgate_assist();
     AddSC_northgate_assist_summon();
+    RegisterEvokerSpells();
     new northgate_assist_unitscript();
     new northgate_assist_commandscript();
 }

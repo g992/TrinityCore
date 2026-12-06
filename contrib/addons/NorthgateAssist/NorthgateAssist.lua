@@ -2,7 +2,7 @@
 --
 -- Client -> server: TrinityCore addon command channel (prefix "TrinityCore", "i<echo4><.command>")
 -- Server -> client: prefix "NGAssist"
---   L <code> <role> <display>        spec catalog (reply to .assist ui)
+--   L <code> <role> <display> [classID] [specID]   spec catalog row
 --   C <choice> <default> <disabled>  current companion choice
 --   S <mode> <stay> <count>          squad header, followed by
 --   M <idx> <code> <role> <hp> <alive> <mainTank> <respawnLeft> <respawnTotal> <name>

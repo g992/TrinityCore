@@ -27,7 +27,7 @@ namespace NorthgateAssist
         return instance;
     }
 
-    void AssistManager::LoadConfig()
+    void AssistManager::LoadConfig(bool reportCatalog)
     {
         _config.enabled        = sConfigMgr->GetBoolDefault("NorthgateAssist.Enabled", true);
         _config.damageScale    = sConfigMgr->GetFloatDefault("NorthgateAssist.DamageScale", 0.85f);
@@ -53,9 +53,8 @@ namespace NorthgateAssist
         LoadAssistPassives();
         LoadAssistDefaultPets();
 
-        for (AssistSpecProfile const& profile : GetAllSpecProfiles())
-            if (char const* issue = GetSpecProfileIssue(profile))
-                TC_LOG_ERROR("server.loading", "NorthgateAssist: {} (creature_template {}): {}", profile.shortName, profile.creatureEntry, issue);
+        if (reportCatalog)
+            LogAssistCatalog(AssistPairing::Instance().CountMissingPairings());
 
         for (ObjectGuid guid : _uiSubscribers)
             if (Player* player = ObjectAccessor::FindConnectedPlayer(guid))

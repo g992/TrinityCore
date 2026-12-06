@@ -38,6 +38,7 @@ namespace NorthgateAssist
         static AssistPairing& Instance();
 
         void LoadPairings();
+        uint32 CountMissingPairings() const;
         void LoadAppearances();
 
         // Look for the companion at the owner's level (world.northgate_assist_appearance); seed keeps the pick stable per bot

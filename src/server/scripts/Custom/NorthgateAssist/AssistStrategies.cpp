@@ -226,6 +226,7 @@ namespace NorthgateAssist::Strategies
         uint32 enemyCount = static_cast<uint32>(enemies.size());
         bool holyPaladin = bot.GetSpec() == AssistSpec::PaladinHoly;
         bool stageFour = UsesStageFourCombat(bot.GetSpec());
+        float triageRange = bot.GetSpec() == AssistSpec::EvokerPreservation ? 25.0f : 40.0f;
 
         // 0. Out-of-combat resurrection & buffs
         if (enemies.empty())
@@ -253,7 +254,7 @@ namespace NorthgateAssist::Strategies
 
         for (Unit* ally : allies)
         {
-            if (!ally || !ally->IsAlive() || !me->IsWithinDistInMap(ally, 40.0f) ||
+            if (!ally || !ally->IsAlive() || !me->IsWithinDistInMap(ally, triageRange) ||
                 (stageFour && (!me->IsWithinLOSInMap(ally) || !me->IsValidAssistTarget(ally))))
                 continue;
 

@@ -17,6 +17,8 @@ enum class ChrSpecialization : uint32;
 namespace NorthgateAssist
 {
     constexpr uint32 CREATURE_ENTRY_BASE = 950000;
+    constexpr float AugmentationPersonalShare = 0.85f;
+    constexpr uint32 AugmentationEbonMight = 395152;
 
     enum class AssistRole : uint8
     {
@@ -73,6 +75,9 @@ namespace NorthgateAssist
         DruidBalance           = 34,
         DruidGuardian          = 35,
         DruidRestoration       = 36,
+        EvokerDevastation      = 37,
+        EvokerPreservation     = 38,
+        EvokerAugmentation     = 39,
 
         Count
     };
@@ -80,6 +85,11 @@ namespace NorthgateAssist
     constexpr bool UsesStageFourCombat(AssistSpec spec)
     {
         return spec == AssistSpec::DruidFeral || spec >= AssistSpec::ShamanElemental;
+    }
+
+    constexpr bool IsEvoker(AssistSpec spec)
+    {
+        return spec >= AssistSpec::EvokerDevastation && spec <= AssistSpec::EvokerAugmentation;
     }
 
     enum class AssistSpellKind : uint8
@@ -212,6 +222,10 @@ namespace NorthgateAssist
     char const* GetStageFourProfileIssue(AssistSpecProfile const& profile);
     void LoadAssistRotations();
     void LoadAssistPassives();
+    void LogAssistCatalog(uint32 missingPairings);
+    char const* GetEvokerProfileIssue(AssistSpecProfile const& profile);
+    bool IsEvokerEmpowerAction(AssistSpec spec, uint32 spellId, AssistSpellKind kind);
+    void RegisterEvokerSpells();
     AssistPassiveModifiers GetAssistPassives(AssistSpec spec, uint8 level);
     std::shared_ptr<std::vector<AssistSpellDef> const> GetAssistRotation(AssistSpec spec, uint8 level);
     std::optional<AssistSpec> ParseSpecOrRole(std::string_view token);

@@ -135,6 +135,11 @@ namespace NorthgateAssist
         {
             switch (spell)
             {
+                case 361469: return hit == 361500;
+                case 357208: return hit == 357209;
+                case 359073: return hit == 359077;
+                case 396286: return hit == 396288;
+                case 357211: return hit == 357212;
                 case 51505: return hit == 285452;
                 case 17364: return hit == 32175 || hit == 32176;
                 case 61882: return hit == 77478;
@@ -429,6 +434,8 @@ namespace NorthgateAssist
 
     bool AssistBotAI::CanUseStageFourResource(uint32 spellId, Unit const* target)
     {
+        if (IsEvoker(_spec))
+            return CanUseEvokerResource(spellId);
         int32 energyCost = EnergyCost(_spec, spellId);
         if (_spec == AssistSpec::DruidFeral && me->HasAura(343223))
             energyCost = energyCost * 4 / 5;
@@ -508,6 +515,11 @@ namespace NorthgateAssist
 
     void AssistBotAI::OnStageFourCast(uint32 spellId)
     {
+        if (IsEvoker(_spec))
+        {
+            OnEvokerCast(spellId);
+            return;
+        }
         int32 energyCost = EnergyCost(_spec, spellId);
         if (_spec == AssistSpec::DruidFeral && me->HasAura(343223))
             energyCost = energyCost * 4 / 5;
@@ -605,6 +617,11 @@ namespace NorthgateAssist
 
     void AssistBotAI::OnStageFourHit(Unit const* target, uint32 spellId)
     {
+        if (IsEvoker(_spec))
+        {
+            OnEvokerHit(spellId);
+            return;
+        }
         ObjectGuid guid = me->GetGUID();
         if (_spec == AssistSpec::DruidRestoration && spellId == 33763 && target->HasAura(33763, guid))
         {
@@ -670,11 +687,25 @@ namespace NorthgateAssist
             (_spec == AssistSpec::ShamanElemental && def.spellId == 51505 && _lavaSurge))
             args.TriggerFlags |= TRIGGERED_CAST_DIRECTLY;
 
+        if (IsEvoker(_spec) && spell->Id == 356995)
+        {
+            args.AddSpellMod(SPELLVALUE_DURATION, 3000);
+            args.AddSpellMod(SPELLVALUE_BASE_POINT0, std::max(1u, damage / 3));
+            return;
+        }
+
         if (damage)
         {
             bool aoe = def.kind == AssistSpellKind::DamageAoe;
             uint8 impacts = ImpactCount(spell->Id);
             uint8 targets = aoe ? MaxPackTargets : 1;
+            if (spell->Id == 362969)
+            {
+                targets = 2;
+                args.AddSpellMod(SPELLVALUE_BASE_POINT0, float(targets));
+            }
+            if (spell->Id == 357208 || spell->Id == 359073 || spell->Id == 396286)
+                targets = aoe ? 3 : 1;
             _stageFourImpactSlot = _nextStageFourImpact;
             _nextStageFourImpact = (_nextStageFourImpact + 1) % _stageFourImpacts.size();
             uint32 duration = castTime + 2500;

@@ -24,7 +24,7 @@ namespace NorthgateAssist
     public:
         static AssistManager& Instance();
 
-        void LoadConfig();
+        void LoadConfig(bool reportCatalog = true);
         void SendUiCatalog(Player* player) const;
         AssistConfig const& GetConfig() const { return _config; }
 
