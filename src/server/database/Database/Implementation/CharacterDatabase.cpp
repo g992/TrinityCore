@@ -77,11 +77,12 @@ void CharacterDatabaseConnection::DoPrepareStatements()
                      "gm.guildid, c.playerFlags, c.at_login, cp.entry, cp.modelid, cp.level AS cpLevel, cb.guid AS cbGuid, c.slot, c.createTime, c.logout_time, c.activeTalentGroup, c.lastLoginBuild, "
                      "c.personalTabardEmblemStyle, c.personalTabardEmblemColor, c.personalTabardBorderStyle, c.personalTabardBorderColor, c.personalTabardBackgroundColor, "
                      CharacterSelectEquipment("ceq.") ", "
-                     "cd.genitive "
+                     "cd.guid "
                      "FROM characters AS c LEFT JOIN character_pet AS cp ON c.summonedPetNumber = cp.id LEFT JOIN guild_member AS gm ON c.guid = gm.guid "
                      "LEFT JOIN character_banned AS cb ON c.guid = cb.guid AND cb.active = 1 "
                      "LEFT JOIN character_select_screen_equipment_cache ceq ON c.guid = ceq.guid "
-                     "LEFT JOIN character_declinedname AS cd ON c.guid = cd.guid "
+                     "LEFT JOIN character_declinedname AS cd ON c.guid = cd.guid AND cd.genitive <> '' AND cd.dative <> '' AND cd.accusative <> '' "
+                     "AND cd.instrumental <> '' AND cd.prepositional <> '' "
                      "WHERE c.account = ? AND c.deleteInfos_Name IS NULL", CONNECTION_ASYNC);
     PrepareStatement(CHAR_SEL_ENUM_CUSTOMIZATIONS, "SELECT cc.guid, cc.chrCustomizationOptionID, cc.chrCustomizationChoiceID FROM character_customizations cc "
                      "LEFT JOIN characters c ON cc.guid = c.guid WHERE c.account = ? AND c.deleteInfos_Name IS NULL ORDER BY cc.guid, cc.chrCustomizationOptionID", CONNECTION_ASYNC);
@@ -97,11 +98,12 @@ void CharacterDatabaseConnection::DoPrepareStatements()
                      "gm.guildid, c.playerFlags, c.at_login, cp.entry, cp.modelid, cp.level as cpLevel, cb.guid AS cbGuid, c.slot, c.createTime, c.logout_time, c.activeTalentGroup, c.lastLoginBuild, "
                      "c.personalTabardEmblemStyle, c.personalTabardEmblemColor, c.personalTabardBorderStyle, c.personalTabardBorderColor, c.personalTabardBackgroundColor, "
                      CharacterSelectEquipment("ceq.") ", "
-                     "cd.genitive "
+                     "cd.guid "
                      "FROM characters AS c LEFT JOIN character_pet AS cp ON c.summonedPetNumber = cp.id LEFT JOIN guild_member AS gm ON c.guid = gm.guid "
                      "LEFT JOIN character_banned AS cb ON c.guid = cb.guid AND cb.active = 1 "
                      "LEFT JOIN character_select_screen_equipment_cache ceq ON c.guid = ceq.guid "
-                     "LEFT JOIN character_declinedname AS cd ON c.guid = cd.guid "
+                     "LEFT JOIN character_declinedname AS cd ON c.guid = cd.guid AND cd.genitive <> '' AND cd.dative <> '' AND cd.accusative <> '' "
+                     "AND cd.instrumental <> '' AND cd.prepositional <> '' "
                      "WHERE c.deleteInfos_Account = ? AND c.deleteInfos_Name IS NOT NULL", CONNECTION_ASYNC);
     PrepareStatement(CHAR_SEL_UNDELETE_ENUM_CUSTOMIZATIONS, "SELECT cc.guid, cc.chrCustomizationOptionID, cc.chrCustomizationChoiceID FROM character_customizations cc "
                      "LEFT JOIN characters c ON cc.guid = c.guid WHERE c.deleteInfos_Account = ? AND c.deleteInfos_Name IS NOT NULL ORDER BY cc.guid, cc.chrCustomizationOptionID", CONNECTION_ASYNC);

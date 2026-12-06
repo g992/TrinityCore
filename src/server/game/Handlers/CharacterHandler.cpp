@@ -383,6 +383,7 @@ public:
 
     bool Initialize(uint32 accountId, bool withDeclinedNames, bool isDeletedCharacters)
     {
+        _withDeclinedNames = withDeclinedNames;
         _isDeletedCharacters = isDeletedCharacters;
 
         constexpr CharacterDatabaseStatements statements[2][3] =
@@ -404,8 +405,10 @@ public:
     }
 
     bool IsDeletedCharacters() const { return _isDeletedCharacters; }
+    bool WithDeclinedNames() const { return _withDeclinedNames; }
 
 private:
+    bool _withDeclinedNames = false;
     bool _isDeletedCharacters = false;
 };
 
@@ -413,7 +416,8 @@ void WorldSession::HandleCharEnum(CharacterDatabaseQueryHolder const& holder)
 {
     WorldPackets::Character::EnumCharactersResult charEnum;
     charEnum.Success = true;
-    charEnum.IsDeletedCharacters = static_cast<EnumCharactersQueryHolder const&>(holder).IsDeletedCharacters();
+    EnumCharactersQueryHolder const& enumHolder = static_cast<EnumCharactersQueryHolder const&>(holder);
+    charEnum.IsDeletedCharacters = enumHolder.IsDeletedCharacters();
     charEnum.ClassDisableMask = sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_DISABLED_CLASSMASK);
 
     if (!charEnum.IsDeletedCharacters)
@@ -440,9 +444,8 @@ void WorldSession::HandleCharEnum(CharacterDatabaseQueryHolder const& holder)
             charEnum.Characters.emplace_back(fields);
 
             WorldPackets::Character::EnumCharactersResult::CharacterInfoBasic& charInfo = charEnum.Characters.back().Basic;
-            // The declined-name enum queries append the genitive after the equipment fields.
-            constexpr uint32 GenitiveField = 28 + 19 * 8;
-            if (result->GetFieldCount() > GenitiveField && !fields[GenitiveField].GetStringView().empty())
+            // The declined-name enum queries append a GUID only for complete sets of forms.
+            if (!enumHolder.WithDeclinedNames() || !fields[result->GetFieldCount() - 1].IsNull())
                 charInfo.Flags |= CHARACTER_FLAG_DECLINED;
 
             if (std::vector<UF::ChrCustomizationChoice>* customizationsForChar = Trinity::Containers::MapGetValuePtr(customizations, charInfo.Guid.GetCounter()))
@@ -1766,21 +1769,36 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<WorldPackets::Charac
 
 void WorldSession::HandleSetPlayerDeclinedNames(WorldPackets::Character::SetPlayerDeclinedNames& packet)
 {
-    std::string name;
-    std::wstring wname;
-    if (!sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED) ||
-        sCharacterCache->GetCharacterAccountIdByGuid(packet.Player) != GetAccountId() ||
-        !sCharacterCache->GetCharacterNameByGuid(packet.Player, name) ||
-        !Utf8toWStr(name, wname) || wname.empty() || !isCyrillicCharacter(wname.front()))
+    CharacterCacheEntry const* character = sCharacterCache->GetCharacterCacheByGuid(packet.Player);
+    if (!character || character->IsDeleted || character->AccountId != GetAccountId())
     {
         SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, packet.Player);
         return;
     }
 
-    for (int i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
+    // The client may still require an acknowledgement based on the advertised realm category.
+    if (!sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED))
     {
-        if (!normalizePlayerName(packet.DeclinedNames.name[i]))
+        SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_SUCCESS, packet.Player);
+        return;
+    }
+
+    std::string name = character->Name;
+    std::wstring wname;
+    if (!normalizePlayerName(name) || !Utf8toWStr(name, wname) || !isCyrillicString(wname, false))
+    {
+        TC_LOG_DEBUG("network", "Declined names rejected for {}: base name is not Cyrillic", packet.Player.ToString());
+        SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, packet.Player);
+        return;
+    }
+
+    for (std::string& form : packet.DeclinedNames.name)
+    {
+        std::wstring wform;
+        if (!normalizePlayerName(form) || !Utf8toWStr(form, wform) ||
+            wform.size() > MAX_INTERNAL_PLAYER_NAME || !isCyrillicString(wform, false))
         {
+            TC_LOG_DEBUG("network", "Declined names rejected for {}: invalid case form", packet.Player.ToString());
             SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, packet.Player);
             return;
         }
@@ -1788,6 +1806,7 @@ void WorldSession::HandleSetPlayerDeclinedNames(WorldPackets::Character::SetPlay
 
     if (!ObjectMgr::CheckDeclinedNames(wname, packet.DeclinedNames))
     {
+        TC_LOG_DEBUG("network", "Declined names rejected for {}: case forms do not match the base name", packet.Player.ToString());
         SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, packet.Player);
         return;
     }

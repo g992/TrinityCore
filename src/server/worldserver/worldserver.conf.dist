@@ -699,19 +699,11 @@ DBC.Locale = 0
 
 #
 #    DeclinedNames
-#        Description: Allow Russian clients to set and use declined names.
-#        Default:     0 - (Disabled, subject to the realm default below)
+#        Description: Store and use declined player names. Applies to every realm category.
+#        Default:     0 - (Disabled)
 #                     1 - (Enabled)
 
 DeclinedNames = 0
-
-#
-#    DeclinedNames.AutoEnableForRussianRealm
-#        Description: Enable player-name declension on Russian realm categories.
-#        Default:     1 - (Keep the Russian realm default)
-#                     0 - (Use DeclinedNames as configured for every realm category)
-
-DeclinedNames.AutoEnableForRussianRealm = 1
 
 #
 #    Expansion
