@@ -35,8 +35,6 @@ namespace NorthgateAssist
         uint32 SpawnDungeonParty(Player* owner);
         uint32 SpawnRaidTeam(Player* owner, uint8 totalSize);
 
-        // Open world: one companion matched to the owner's class/spec (see AssistPairing)
-        Creature* EnsureWorldCompanion(Player* owner);
         bool IsOpenWorld(Player const* owner) const;
 
         void Update(uint32 diff);
@@ -51,10 +49,13 @@ namespace NorthgateAssist
 
     private:
         AssistManager() = default;
+        Creature* EnsureWorldCompanion(Player* owner);
+        void RestoreOnMap(Player* player);
 
         AssistConfig _config;
         std::unordered_map<ObjectGuid, std::unique_ptr<AssistSquad>> _squads;
         std::unordered_set<ObjectGuid> _uiSubscribers;
+        std::unordered_set<ObjectGuid> _pendingWorldRestore;
         std::unordered_map<ObjectGuid, std::pair<ChrSpecialization, AssistSpec>> _lastAutoPairing;
         uint32 _updateTimer = 0;
     };

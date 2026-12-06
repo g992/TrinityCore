@@ -436,9 +436,14 @@ void WorldSession::HandleCharEnum(CharacterDatabaseQueryHolder const& holder)
     {
         do
         {
-            charEnum.Characters.emplace_back(result->Fetch());
+            Field const* fields = result->Fetch();
+            charEnum.Characters.emplace_back(fields);
 
             WorldPackets::Character::EnumCharactersResult::CharacterInfoBasic& charInfo = charEnum.Characters.back().Basic;
+            // The declined-name enum queries append the genitive after the equipment fields.
+            constexpr uint32 GenitiveField = 28 + 19 * 8;
+            if (result->GetFieldCount() > GenitiveField && !fields[GenitiveField].GetStringView().empty())
+                charInfo.Flags |= CHARACTER_FLAG_DECLINED;
 
             if (std::vector<UF::ChrCustomizationChoice>* customizationsForChar = Trinity::Containers::MapGetValuePtr(customizations, charInfo.Guid.GetCounter()))
                 charInfo.Customizations = std::move(*customizationsForChar);
@@ -1761,22 +1766,12 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<WorldPackets::Charac
 
 void WorldSession::HandleSetPlayerDeclinedNames(WorldPackets::Character::SetPlayerDeclinedNames& packet)
 {
-    // not accept declined names for unsupported languages
     std::string name;
-    if (!sCharacterCache->GetCharacterNameByGuid(packet.Player, name))
-    {
-        SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, packet.Player);
-        return;
-    }
-
     std::wstring wname;
-    if (!Utf8toWStr(name, wname))
-    {
-        SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, packet.Player);
-        return;
-    }
-
-    if (!isCyrillicCharacter(wname[0]))                      // name already stored as only single alphabet using
+    if (!sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED) ||
+        sCharacterCache->GetCharacterAccountIdByGuid(packet.Player) != GetAccountId() ||
+        !sCharacterCache->GetCharacterNameByGuid(packet.Player, name) ||
+        !Utf8toWStr(name, wname) || wname.empty() || !isCyrillicCharacter(wname.front()))
     {
         SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, packet.Player);
         return;
@@ -1797,9 +1792,6 @@ void WorldSession::HandleSetPlayerDeclinedNames(WorldPackets::Character::SetPlay
         return;
     }
 
-    for (int i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
-        CharacterDatabase.EscapeString(packet.DeclinedNames.name[i]);
-
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHAR_DECLINED_NAME);
@@ -1814,9 +1806,19 @@ void WorldSession::HandleSetPlayerDeclinedNames(WorldPackets::Character::SetPlay
 
     trans->Append(stmt);
 
-    CharacterDatabase.CommitTransaction(trans);
+    AddTransactionCallback(CharacterDatabase.AsyncCommitTransaction(trans)).AfterComplete(
+        [this, guid = packet.Player, names = std::move(packet.DeclinedNames)](bool success)
+        {
+            if (success && GetPlayer() && GetPlayer()->GetGUID() == guid)
+            {
+                Player* player = GetPlayer();
+                auto declinedNames = player->m_values.ModifyValue(&Player::m_playerData).ModifyValue(&UF::PlayerData::DeclinedNames, 0);
+                for (uint8 i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
+                    player->SetUpdateFieldValue(declinedNames.ModifyValue(&UF::DeclinedNames::Name, i), names.name[i]);
+            }
 
-    SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_SUCCESS, packet.Player);
+            SendSetPlayerDeclinedNamesResult(success ? DECLINED_NAMES_RESULT_SUCCESS : DECLINED_NAMES_RESULT_ERROR, guid);
+        });
 }
 
 void WorldSession::HandleAlterAppearance(WorldPackets::Character::AlterApperance& packet)

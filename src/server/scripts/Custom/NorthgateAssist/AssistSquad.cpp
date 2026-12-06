@@ -420,7 +420,7 @@ namespace NorthgateAssist
         return false;
     }
 
-    std::vector<Unit*> AssistSquad::GetCombatEnemies(Player* owner) const
+    std::vector<Unit*> AssistSquad::GetCombatEnemies(Player* owner, bool includeSquadInSlaveMode) const
     {
         std::vector<Unit*> enemies;
         if (!owner || _mode == AssistMode::Passive)
@@ -445,10 +445,10 @@ namespace NorthgateAssist
             }
         };
 
-        // In Slave mode, only engage enemies already in combat with the owner (or explicitly forced target)
+        // Tanks also cover enemies already fighting companions in Slave mode.
         collectFrom(owner);
 
-        if (_mode != AssistMode::Slave)
+        if (_mode != AssistMode::Slave || includeSquadInSlaveMode)
         {
             for (AssistMember const& member : _members)
             {

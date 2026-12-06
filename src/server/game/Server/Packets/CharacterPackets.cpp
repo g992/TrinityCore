@@ -129,11 +129,6 @@ EnumCharactersResult::CharacterInfoBasic::CharacterInfoBasic(Field const* fields
     if (fields[17].GetUInt64())
         Flags |= CHARACTER_FLAG_LOCKED_BY_BILLING;
 
-    // Northgate: never nag for declined names on every login (ruRU realm zone forces DeclinedNames on).
-    // The flag tells the client the declensions are already set, so the prompt is not shown.
-    if (sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED))
-        Flags |= CHARACTER_FLAG_DECLINED;
-
     if (atLoginFlags & AT_LOGIN_CUSTOMIZE)
         Flags2 = CHARACTER_FLAG_2_CUSTOMIZE;
     else if (atLoginFlags & AT_LOGIN_CHANGE_FACTION)

@@ -22,6 +22,7 @@
 #include "AssistTactics.h"
 #include "Creature.h"
 #include "DB2Stores.h"
+#include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -338,6 +339,7 @@ namespace NorthgateAssist
         auto tick = [diff](uint32& timer) { timer = timer > diff ? timer - diff : 0; };
         tick(_gcdTimer);
         tick(_avoidTimer);
+        tick(_tankTauntTimer);
         tick(_moveTimer);
         tick(_classAuraTimer);
         _summons.Tick(diff);
@@ -366,6 +368,90 @@ namespace NorthgateAssist
             else
                 itr = _spellCooldowns.erase(itr);
         }
+    }
+
+    void AssistBotAI::CheckTankAggro(AssistSquad const& squad, Player const* owner, std::vector<Unit*> const& enemies)
+    {
+        if (_tankTauntTimer || enemies.empty())
+            return;
+
+        auto rotation = GetAssistRotation(_spec, me->GetLevel());
+        auto taunt = std::ranges::find_if(*rotation, [&](AssistSpellDef const& def)
+        {
+            return def.kind == AssistSpellKind::Taunt && def.minLevel <= me->GetLevel();
+        });
+        if (taunt == rotation->end())
+            return;
+
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(taunt->spellId, me->GetMap()->GetDifficultyID());
+        if (!info)
+            return;
+
+        _tankTauntTimer = std::max(taunt->cooldownMs, info->GetRecoveryTime());
+        uint32 enemyCount = static_cast<uint32>(enemies.size());
+        auto const& effects = info->GetEffects();
+        auto tauntEffect = std::ranges::find_if(effects, [](SpellEffectInfo const& effect)
+        {
+            return effect.ApplyAuraName == SPELL_AURA_MOD_TAUNT;
+        });
+
+        struct RescueTarget
+        {
+            Unit* enemy;
+            float highestThreat;
+        };
+        std::vector<RescueTarget> rescue;
+        RescueTarget weakest{};
+        float weakestRatio = 0.0f;
+        for (Unit* enemy : enemies)
+        {
+            Unit const* victim = enemy->GetVictim();
+            AssistMember const* victimMember = victim ? squad.FindMember(victim->GetGUID()) : nullptr;
+            if (victim == me || (victimMember && victimMember->role == AssistRole::Tank) ||
+                !enemy->CanHaveThreatList() || !me->IsValidAttackTarget(enemy) ||
+                (taunt->maxRange > 0.0f && !me->IsWithinDistInMap(enemy, taunt->maxRange)) ||
+                !me->IsWithinLOSInMap(enemy) ||
+                !std::ranges::all_of(taunt->conditions, [&](AssistCondition const& condition)
+                {
+                    return MeetsCondition(condition, enemy, enemyCount);
+                }) ||
+                (tauntEffect != effects.end() && enemy->IsImmunedToSpell(info, 1u << tauntEffect->EffectIndex, me)))
+                continue;
+
+            ThreatManager const& threat = enemy->GetThreatManager();
+            float highest = 0.0f;
+            for (ThreatReference const* ref : threat.GetUnsortedThreatList())
+                if (ref->IsAvailable())
+                    highest = std::max(highest, ref->GetThreat());
+
+            float ratio = highest > 0.0f ? threat.GetThreat(me) / highest : 0.0f;
+            if (!weakest.enemy || ratio < weakestRatio ||
+                (ratio == weakestRatio && enemy->GetGUID() < weakest.enemy->GetGUID()))
+            {
+                weakest = { enemy, highest };
+                weakestRatio = ratio;
+            }
+
+            if (victim == owner || (victimMember && victimMember->role == AssistRole::Healer))
+                rescue.push_back({ enemy, highest });
+        }
+
+        if (!weakest.enemy || me->CastSpell(weakest.enemy, info->Id, CastSpellExtraArgs(TRIGGERED_FULL_MASK)) != SPELL_CAST_OK)
+            return;
+
+        auto snapThreat = [&](RescueTarget const& target)
+        {
+            ThreatManager& threat = target.enemy->GetThreatManager();
+            // Clear the 130% ranged pull threshold without reducing existing threat.
+            float needed = target.highestThreat * 1.31f + 1.0f - threat.GetThreat(me);
+            if (needed > 0.0f)
+                threat.AddThreat(me, needed, nullptr, true, true);
+        };
+        snapThreat(weakest);
+        if (rescue.size() >= 2)
+            for (RescueTarget const& target : rescue)
+                if (target.enemy != weakest.enemy)
+                    snapThreat(target);
     }
 
     bool AssistBotAI::MeetsCondition(AssistCondition const& condition, Unit const* target, uint32 enemyCount) const
@@ -994,23 +1080,7 @@ namespace NorthgateAssist
         switch (def.kind)
         {
             case AssistSpellKind::Taunt:
-            {
-                if (dataBacked)
-                {
-                    if (!cast(target))
-                        return false;
-                }
-                else if (spellInfo)
-                    me->CastSpell(target, def.spellId, utilityArgs);
-                if (target->CanHaveThreatList())
-                {
-                    float topThreat = 0.0f;
-                    if (Unit* curVictim = target->GetVictim())
-                        topThreat = target->GetThreatManager().GetThreat(curVictim);
-                    target->GetThreatManager().AddThreat(me, topThreat * 1.1f + _abilityDamage * 4.0f + 100.0f);
-                }
-                break;
-            }
+                return false; // Tank taunts have their own cooldown and target selection.
             case AssistSpellKind::Interrupt:
             {
                 if (dataBacked)
@@ -1283,7 +1353,7 @@ namespace NorthgateAssist
         }
 
         bool casting = me->HasUnitState(UNIT_STATE_CASTING);
-        if (casting && !hasSummonPolicy)
+        if (casting && !hasSummonPolicy && !IsTank())
             return;
 
         // 1. Tactical survival: step out of hostile AreaTriggers (void zones)
@@ -1306,7 +1376,7 @@ namespace NorthgateAssist
             return;
         }
 
-        std::vector<Unit*> enemies = squad->GetCombatEnemies(owner);
+        std::vector<Unit*> enemies = squad->GetCombatEnemies(owner, IsTank());
 
         // 3. Stealth sync: never reveal a stealthed / invisible owner
         if (UpdateStealth(owner, !enemies.empty() || owner->IsInCombat()))
@@ -1317,6 +1387,10 @@ namespace NorthgateAssist
         }
 
         Unit* summonTarget = hasSummonPolicy && !_stealthed && !enemies.empty() ? squad->GetPriorityTarget(owner, me, enemies) : nullptr;
+
+        if (IsTank())
+            CheckTankAggro(*squad, owner, enemies);
+
         if (casting)
         {
             _summons.Assist(summonTarget);

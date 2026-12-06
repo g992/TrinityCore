@@ -227,7 +227,8 @@ namespace NorthgateAssist
     {
         CompanionChoice choice = GetChoice(guid);
         std::string token = choice.spec ? GetSpecProfile(*choice.spec).shortName : "auto";
-        CharacterDatabase.PExecute("REPLACE INTO `northgate_assist_companion` (`guid`, `CompanionSpec`, `Disabled`) VALUES ({}, '{}', {})",
+        // The next login reads on a different connection and can follow this command immediately.
+        CharacterDatabase.DirectPExecute("REPLACE INTO `northgate_assist_companion` (`guid`, `CompanionSpec`, `Disabled`) VALUES ({}, '{}', {})",
             guid.GetCounter(), token, choice.disabled ? 1 : 0);
     }
 }

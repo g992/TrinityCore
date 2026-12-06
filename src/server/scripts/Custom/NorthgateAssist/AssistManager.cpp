@@ -234,10 +234,12 @@ namespace NorthgateAssist
 
     Creature* AssistManager::EnsureWorldCompanion(Player* owner)
     {
-        if (!owner || !_config.enabled || !_config.autoWorldCompanion || !IsOpenWorld(owner))
+        if (!owner || !owner->IsInWorld() || !_config.enabled || !IsOpenWorld(owner))
             return nullptr;
 
-        if (AssistPairing::Instance().GetChoice(owner->GetGUID()).disabled)
+        AssistPairing const& pairing = AssistPairing::Instance();
+        CompanionChoice choice = pairing.GetChoice(owner->GetGUID());
+        if (choice.disabled || (!_config.autoWorldCompanion && !choice.spec))
             return nullptr;
 
         AssistSquad* squad = GetOrCreateSquad(owner);
@@ -246,7 +248,7 @@ namespace NorthgateAssist
             return nullptr;
 
         squad->SetMode(AssistMode::Slave);
-        Creature* companion = squad->AddBot(owner, AssistPairing::Instance().ResolveCompanion(owner));
+        Creature* companion = squad->AddBot(owner, pairing.ResolveCompanion(owner));
         squad->UpdateVirtualParty(owner);
         return companion;
     }
@@ -260,6 +262,20 @@ namespace NorthgateAssist
         }
         _updateTimer = std::max<uint32>(250, _config.stateUpdateMs);
 
+        for (auto itr = _pendingWorldRestore.begin(); itr != _pendingWorldRestore.end(); )
+        {
+            Player* owner = ObjectAccessor::FindConnectedPlayer(*itr);
+            if (owner && (!owner->IsInWorld() || owner->GetSession()->PlayerLoading() || owner->IsBeingTeleported()))
+            {
+                ++itr;
+                continue;
+            }
+
+            itr = _pendingWorldRestore.erase(itr);
+            if (owner)
+                RestoreOnMap(owner);
+        }
+
         for (auto itr = _squads.begin(); itr != _squads.end(); )
         {
             Player* owner = ObjectAccessor::FindConnectedPlayer(itr->first);
@@ -269,7 +285,7 @@ namespace NorthgateAssist
                 continue;
             }
 
-            if (owner->IsInWorld())
+            if (owner->IsInWorld() && !_pendingWorldRestore.contains(owner->GetGUID()))
             {
                 AssistPairing const& pairing = AssistPairing::Instance();
                 AssistSpec wanted = pairing.ResolveDefault(owner);
@@ -301,7 +317,7 @@ namespace NorthgateAssist
             return;
         AssistPairing::Instance().LoadPlayer(player);
         _lastAutoPairing[player->GetGUID()] = { player->GetPrimarySpecialization(), AssistPairing::Instance().ResolveDefault(player) };
-        EnsureWorldCompanion(player);
+        _pendingWorldRestore.insert(player->GetGUID());
     }
 
     void AssistManager::OnPlayerLogout(Player* player)
@@ -309,6 +325,7 @@ namespace NorthgateAssist
         if (!player)
             return;
         RemoveSquad(player->GetGUID());
+        _pendingWorldRestore.erase(player->GetGUID());
         _uiSubscribers.erase(player->GetGUID());
         _lastAutoPairing.erase(player->GetGUID());
         AssistPairing::Instance().ForgetPlayer(player->GetGUID());
@@ -316,7 +333,15 @@ namespace NorthgateAssist
 
     void AssistManager::OnPlayerMapChanged(Player* player)
     {
-        if (!player)
+        // Map entry also runs during login, before the session finishes populating
+        // the player and before the saved companion choice has been loaded.
+        if (player && !player->GetSession()->PlayerLoading())
+            _pendingWorldRestore.insert(player->GetGUID());
+    }
+
+    void AssistManager::RestoreOnMap(Player* player)
+    {
+        if (!_config.enabled)
             return;
 
         AssistSquad* squad = GetSquad(player->GetGUID());
@@ -332,12 +357,12 @@ namespace NorthgateAssist
                     return;
                 }
 
-                // A manual choice made in an instance applies on return to the open world.
-                if (choice.spec && squad->GetMemberCount() == 1 && squad->GetMembers().front().spec != *choice.spec &&
-                    !GetSpecProfileIssue(GetSpecProfile(*choice.spec)))
+                AssistSpec wanted = AssistPairing::Instance().ResolveCompanion(player);
+                if ((choice.spec || _config.autoWorldCompanion) && squad->GetMemberCount() == 1 &&
+                    squad->GetMembers().front().spec != wanted && !GetSpecProfileIssue(GetSpecProfile(wanted)))
                 {
                     squad->SetMode(AssistMode::Slave);
-                    squad->ReplaceAll(player, *choice.spec);
+                    squad->ReplaceAll(player, wanted);
                     return;
                 }
             }

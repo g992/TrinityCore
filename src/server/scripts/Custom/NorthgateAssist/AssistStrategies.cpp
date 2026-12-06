@@ -133,18 +133,11 @@ namespace NorthgateAssist::Strategies
             TrySpell(bot, squad, *rotation, AssistSpellKind::HealEmergency, me, nearbyCount))
             return;
 
-        // 2. Aggro control: pick up every enemy that is not on a tank (healer first, then owner, then others)
+        // 2. Chase loose enemies while the tank's taunt recovers.
         std::vector<Unit*> loose = FindLooseEnemies(me, squad, owner, enemies);
         Unit* target = nullptr;
         if (!loose.empty())
         {
-            for (AssistSpellDef const& def : *rotation)
-                if (def.kind == AssistSpellKind::Taunt)
-                    for (Unit* enemy : loose)
-                        if (bot.CastAssistSpell(def, enemy, &squad, nearbyCount))
-                            return;
-
-            // Taunt on cooldown: run to the loose enemy and hit it (tank damage carries extra threat)
             target = loose.front();
             if (TryGapCloser(bot, squad, *rotation, target, nearbyCount))
                 return;
@@ -169,7 +162,7 @@ namespace NorthgateAssist::Strategies
             }
         }
         if (!target)
-            target = squad.GetPriorityTarget(owner, me);
+            target = squad.GetPriorityTarget(owner, me, enemies);
         if (!target)
             return;
 

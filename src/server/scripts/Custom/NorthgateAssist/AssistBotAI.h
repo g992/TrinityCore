@@ -69,6 +69,7 @@ namespace NorthgateAssist
     private:
         void RemoveFromOwnerVirtualParty();
         void TickCooldowns(uint32 diff);
+        void CheckTankAggro(AssistSquad const& squad, Player const* owner, std::vector<Unit*> const& enemies);
         bool UpdateStealth(Player* owner, bool ownerEngaged);
         void EnterStealth();
         void LeaveStealth();
@@ -98,6 +99,7 @@ namespace NorthgateAssist
         uint32 _gcdTimer = 0;
         uint32 _moveTimer = 0;
         uint32 _avoidTimer = 0;
+        uint32 _tankTauntTimer = 0;
 
         float _abilityDamage = 10.0f;   // damage of a powerMultiplier=1.0 ability
         bool _stealthed = false;

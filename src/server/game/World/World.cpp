@@ -1100,10 +1100,10 @@ void World::LoadConfigSettings(bool reload)
         m_int_configs[CONFIG_MAX_OVERSPEED_PINGS] = 2;
     }
 
-    // always use declined names in the russian client
-    if (Cfg_CategoriesEntry const* category = sCfgCategoriesStore.LookupEntry(m_int_configs[CONFIG_REALM_ZONE]))
-        if (category->GetCreateCharsetMask().HasFlag(CfgCategoriesCharsets::Russian))
-            m_bool_configs[CONFIG_DECLINED_NAMES_USED] = true;
+    if (sConfigMgr->GetBoolDefault("DeclinedNames.AutoEnableForRussianRealm", true, true))
+        if (Cfg_CategoriesEntry const* category = sCfgCategoriesStore.LookupEntry(m_int_configs[CONFIG_REALM_ZONE]))
+            if (category->GetCreateCharsetMask().HasFlag(CfgCategoriesCharsets::Russian))
+                m_bool_configs[CONFIG_DECLINED_NAMES_USED] = true;
 
     if (!m_int_configs[CONFIG_CLIENTCACHE_VERSION])
         m_int_configs[CONFIG_CLIENTCACHE_VERSION] = databaseCacheVersion;
@@ -1331,10 +1331,11 @@ bool World::SetInitialWorldSettings()
     // Load IP Location Database
     sIPLocation->Load();
 
-    // always use declined names in the russian client
-    if (Cfg_CategoriesEntry const* category = sCfgCategoriesStore.LookupEntry(m_int_configs[CONFIG_REALM_ZONE]))
-        if (category->GetCreateCharsetMask().HasFlag(CfgCategoriesCharsets::Russian))
-            m_bool_configs[CONFIG_DECLINED_NAMES_USED] = true;
+    // Realm categories become available after DB2 data is loaded.
+    if (sConfigMgr->GetBoolDefault("DeclinedNames.AutoEnableForRussianRealm", true, true))
+        if (Cfg_CategoriesEntry const* category = sCfgCategoriesStore.LookupEntry(m_int_configs[CONFIG_REALM_ZONE]))
+            if (category->GetCreateCharsetMask().HasFlag(CfgCategoriesCharsets::Russian))
+                m_bool_configs[CONFIG_DECLINED_NAMES_USED] = true;
 
     std::unordered_map<uint32, std::vector<uint32>> mapData;
     for (MapEntry const* mapEntry : sMapStore)

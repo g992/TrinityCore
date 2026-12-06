@@ -12,7 +12,8 @@ namespace NorthgateAssist
 {
     constexpr uint32 ASSIST_SUMMON_ENTRY = 950025;
 
-    void BuildAssistZonePetIndex();
+    void StartAssistZonePetIndex();
+    void UpdateAssistZonePetIndex();
     void LoadAssistDefaultPets();
     bool IsAssistSummonSourceAvailable(uint32 entry);
 
@@ -44,8 +45,11 @@ namespace NorthgateAssist
         uint32 _previousBeast = 0;
         uint32 _secondBeastEntry = 0;
         uint32 _zone = 0;
+        uint32 _grid = 0;
+        uint32 _map = 0;
         uint32 _terrain = 0;
         bool _allowExotic = false;
+        bool _zonePetIndexReady = false;
         ObjectGuid::LowType _petSpawn = 0;
         ObjectGuid::LowType _secondBeastSpawn = 0;
         std::optional<PhaseShift> _ownerPhase;

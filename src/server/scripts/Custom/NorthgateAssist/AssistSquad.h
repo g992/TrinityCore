@@ -75,7 +75,7 @@ namespace NorthgateAssist
 
         // Shared tactical queries
         std::vector<Unit*> GetAllies(Player* owner) const;
-        std::vector<Unit*> GetCombatEnemies(Player* owner) const;
+        std::vector<Unit*> GetCombatEnemies(Player* owner, bool includeSquadInSlaveMode = false) const;
         Unit* GetPriorityTarget(Player* owner, Creature const* requester) const;
         Unit* GetPriorityTarget(Player* owner, Creature const* requester, std::vector<Unit*> const& enemies) const;
         bool IsOwnerOrSquadInCombat(Player* owner) const;

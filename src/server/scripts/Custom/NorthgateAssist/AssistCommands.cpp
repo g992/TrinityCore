@@ -38,11 +38,12 @@ namespace
 
         void OnStartup() override
         {
-            BuildAssistZonePetIndex();
+            StartAssistZonePetIndex();
         }
 
         void OnUpdate(uint32 diff) override
         {
+            UpdateAssistZonePetIndex();
             AssistManager::Instance().Update(diff);
         }
     };
@@ -276,6 +277,8 @@ namespace
             {
                 if (squad->DismissBot(selected->GetGUID()))
                 {
+                    if (squad->GetMemberCount() == 0 && AssistManager::Instance().IsOpenWorld(player))
+                        AssistPairing::Instance().SetDisabled(player, true);
                     handler->PSendSysMessage("Выбранный ассистент распущен. Осталось в отряде: %zu.", squad->GetMemberCount());
                     return true;
                 }

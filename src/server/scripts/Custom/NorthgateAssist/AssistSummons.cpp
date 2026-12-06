@@ -3,6 +3,8 @@
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
+#include "GridDefines.h"
+#include "Hash.h"
 #include "Log.h"
 #include "Map.h"
 #include "MotionMaster.h"
@@ -14,12 +16,12 @@
 #include "ScriptedCreature.h"
 #include "ScriptMgr.h"
 #include "TemporarySummon.h"
-#include "TerrainMgr.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <tuple>
-#include <unordered_set>
+#include <unordered_map>
 #include <utility>
 
 namespace NorthgateAssist
@@ -34,14 +36,35 @@ namespace NorthgateAssist
         {
             uint32 entry;
             ObjectGuid::LowType spawn;
-            PhaseShift const* phase = nullptr;
             bool exotic = false;
         };
 
-        using ZoneKey = std::tuple<uint32, uint32, Difficulty, uint32>;
+        constexpr auto ZonePetBuildBudget = std::chrono::milliseconds(1);
+
+        // Zone IDs and grid IDs occupy separate ranges within a map.
+        constexpr uint64 GridLocationOffset = uint64(1) << 32;
+        using ZoneKey = std::tuple<uint32, uint64, Difficulty, uint32>;
         using SpawnPhaseKey = std::tuple<uint8, uint16, uint32, int32>;
-        std::map<SpawnPhaseKey, PhaseShift> SpawnPhases;
-        std::map<ZoneKey, std::vector<ZoneBeast>> ZoneBeasts;
+        struct TupleHash
+        {
+            template <typename... T>
+            size_t operator()(std::tuple<T...> const& key) const
+            {
+                size_t hash = 0;
+                std::apply([&](auto const&... field) { (Trinity::hash_combine(hash, field), ...); }, key);
+                return hash;
+            }
+        };
+
+        using BeastSpecies = std::unordered_map<PhaseShift const*, ZoneBeast>;
+        using BeastBucket = std::unordered_map<uint32, BeastSpecies>;
+        std::unordered_map<SpawnPhaseKey, PhaseShift, TupleHash> SpawnPhases;
+        std::unordered_map<ZoneKey, BeastBucket, TupleHash> ZoneBeasts;
+        std::optional<QueryCallback> ZonePetQuery;
+        QueryResult ZonePetRows;
+        uint32 ZonePetBuildStarted = 0;
+        size_t ZonePetCandidates = 0;
+        bool ZonePetIndexReady = false;
         using DefaultPets = std::map<std::pair<uint8, uint8>, uint32>;
         std::atomic<std::shared_ptr<DefaultPets const>> Defaults;
 
@@ -86,34 +109,133 @@ namespace NorthgateAssist
                 std::ranges::equal(left.GetVisibleMapIds(), right.GetVisibleMapIds(), {}, mapId, mapId);
         }
 
-        ZoneBeast PickBeast(Player const& owner, uint32 zone, uint32 terrain, bool allowExotic, uint32 previous, ObjectGuid::LowType keep)
+        ZoneBeast PickBeastInBucket(Player const& owner, uint64 location, uint32 terrain, bool allowExotic,
+            uint32 previous, ObjectGuid::LowType keep, size_t seed)
         {
-            auto itr = ZoneBeasts.find({ owner.GetMapId(), zone, owner.GetMap()->GetDifficultyID(), terrain });
-            if (itr != ZoneBeasts.end())
+            auto itr = ZoneBeasts.find({ owner.GetMapId(), location, owner.GetMap()->GetDifficultyID(), terrain });
+            if (itr == ZoneBeasts.end())
+                return {};
+
+            ZoneBeast best{};
+            ZoneBeast previousBeast{};
+            size_t bestScore = 0;
+            for (auto const& [entry, species] : itr->second)
             {
-                std::vector<ZoneBeast const*> eligible;
-                for (ZoneBeast const& beast : itr->second)
+                ZoneBeast const* visible = nullptr;
+                for (auto const& [phase, beast] : species)
                 {
-                    if ((beast.exotic && !allowExotic) || !owner.InSamePhase(*beast.phase))
+                    if ((beast.exotic && !allowExotic) || !owner.InSamePhase(*phase))
                         continue;
                     if (beast.spawn == keep)
                         return beast;
-                    // Entries are sorted. Filter phase first, then weight each species once.
-                    if (eligible.empty() || eligible.back()->entry != beast.entry)
-                        eligible.push_back(&beast);
+                    if (!visible || beast.spawn < visible->spawn)
+                        visible = &beast;
+                }
+                if (!visible)
+                    continue;
+                if (entry == previous)
+                {
+                    previousBeast = *visible;
+                    continue;
                 }
 
-                if (!eligible.empty())
+                // Score each visible species once, regardless of how many spawns or phases it has.
+                size_t score = seed;
+                Trinity::hash_combine(score, entry);
+                if (!best.entry || std::pair(score, entry) < std::pair(bestScore, best.entry))
                 {
-                    uint64 seed = owner.GetGUID().GetCounter() * 11400714819323198485ull;
-                    seed ^= (uint64(owner.GetMapId()) << 32) | zone;
-                    size_t index = seed % eligible.size();
-                    if (eligible.size() > 1 && eligible[index]->entry == previous)
-                        index = (index + 1) % eligible.size();
-                    return *eligible[index];
+                    best = *visible;
+                    bestScore = score;
                 }
             }
+            return best.entry ? best : previousBeast;
+        }
+
+        ZoneBeast PickBeast(Player const& owner, uint32 zone, uint32 grid, uint32 terrain, bool allowExotic,
+            uint32 previous, ObjectGuid::LowType keep)
+        {
+            if (ZonePetIndexReady)
+            {
+                size_t seed = owner.GetGUID().GetCounter();
+                Trinity::hash_combine(seed, owner.GetMapId());
+                Trinity::hash_combine(seed, zone);
+
+                if (zone)
+                    if (ZoneBeast beast = PickBeastInBucket(owner, zone, terrain, allowExotic, previous, keep, seed); beast.entry)
+                        return beast;
+                if (ZoneBeast beast = PickBeastInBucket(owner, GridLocationOffset + grid, terrain, allowExotic, previous, keep, seed); beast.entry)
+                    return beast;
+            }
             return { DefaultBeast(owner), 0 };
+        }
+
+        uint32 StoredSpawnZone(uint16 zoneId, uint16 areaId, uint32 map, uint32 terrain)
+        {
+            auto areaOnMap = [&](uint32 id) -> AreaTableEntry const*
+            {
+                if (!id)
+                    return nullptr;
+                AreaTableEntry const* area = sAreaTableStore.LookupEntry(id);
+                return area && (area->ContinentID == map || area->ContinentID == terrain) ? area : nullptr;
+            };
+
+            if (AreaTableEntry const* zone = areaOnMap(zoneId))
+                return zone->ID;
+            if (AreaTableEntry const* area = areaOnMap(areaId))
+            {
+                // Match the zone assignment used for the player's cached zone ID.
+                if (area->ParentAreaID && area->GetFlags().HasFlag(AreaFlags::IsSubzone))
+                    return areaOnMap(area->ParentAreaID) ? area->ParentAreaID : 0;
+                return area->ID;
+            }
+            return 0;
+        }
+
+        void IndexZonePetSpawn(Field const* row)
+        {
+            ObjectGuid::LowType guid = row[0].GetUInt64();
+            CreatureData const* spawn = sObjectMgr->GetCreatureData(guid);
+            if (!spawn || !spawn->dbData || spawn->poolId || spawn->spawnTrackingData ||
+                !spawn->spawnGroupData || !(spawn->spawnGroupData->flags & SPAWNGROUP_FLAG_SYSTEM))
+                return;
+
+            CreatureTemplate const* source = sObjectMgr->GetCreatureTemplate(spawn->id);
+            if (!source || source->type != CREATURE_TYPE_BEAST || !std::ranges::any_of(spawn->spawnDifficulties,
+                [&](Difficulty difficulty) { return IsSafeBeast(*source, difficulty, true); }))
+                return;
+
+            uint32 terrain = spawn->terrainSwapMap >= 0 ? uint32(spawn->terrainSwapMap) : spawn->mapId;
+            uint64 location = StoredSpawnZone(row[1].GetUInt16(), row[2].GetUInt16(), spawn->mapId, terrain);
+            if (!location)
+            {
+                float x = spawn->spawnPoint.GetPositionX();
+                float y = spawn->spawnPoint.GetPositionY();
+                if (!Trinity::IsValidMapCoord(x, y))
+                    return;
+                location = GridLocationOffset + Trinity::ComputeGridCoord(x, y).GetId();
+            }
+
+            SpawnPhaseKey key{ spawn->phaseUseFlags, uint16(spawn->phaseId), spawn->phaseGroup, spawn->terrainSwapMap };
+            auto [phase, inserted] = SpawnPhases.try_emplace(key);
+            if (inserted)
+                PhasingHandler::InitDbPhaseShift(phase->second, spawn->phaseUseFlags, uint16(spawn->phaseId), spawn->phaseGroup);
+            // Personal phases need the actual viewer's spawned object to establish provenance.
+            if (phase->second.HasPersonalPhase())
+                return;
+
+            for (Difficulty difficulty : spawn->spawnDifficulties)
+            {
+                if (!IsSafeBeast(*source, difficulty, true))
+                    continue;
+
+                auto& species = ZoneBeasts[{ spawn->mapId, location, difficulty, terrain }][spawn->id];
+                auto [beast, first] = species.try_emplace(&phase->second,
+                    ZoneBeast{ spawn->id, guid, source->IsExotic(source->GetDifficulty(difficulty)) });
+                if (first)
+                    ++ZonePetCandidates;
+                else
+                    beast->second.spawn = std::min(beast->second.spawn, guid);
+            }
         }
 
         uint32 GetRangedStrike(uint32 entry)
@@ -218,77 +340,44 @@ namespace NorthgateAssist
         }
     }
 
-    void BuildAssistZonePetIndex()
+    void StartAssistZonePetIndex()
     {
-        // Event relationships are not in CreatureData. The sentinel distinguishes an empty table from a failed read.
-        QueryResult events = WorldDatabase.Query("SELECT 0 UNION SELECT guid FROM game_event_creature");
-        if (!events)
-        {
-            TC_LOG_ERROR("server.loading", "NorthgateAssist: cannot read creature events; using hunter defaults");
+        ZonePetBuildStarted = getMSTime();
+        // CreatureData omits zone/area and event membership. Read them on a DB worker.
+        ZonePetQuery.emplace(WorldDatabase.AsyncQuery(
+            "SELECT c.guid, c.zoneId, c.areaId FROM creature c "
+            "JOIN creature_template ct ON ct.entry = c.id AND ct.type = 1 "
+            "WHERE NOT EXISTS (SELECT 1 FROM game_event_creature e WHERE e.guid = c.guid)")
+            .WithCallback([](QueryResult result) { ZonePetRows = std::move(result); }));
+    }
+
+    void UpdateAssistZonePetIndex()
+    {
+        if (ZonePetIndexReady)
             return;
-        }
 
-        std::unordered_set<ObjectGuid::LowType> eventSpawns;
-        do
-            eventSpawns.insert(events->Fetch()[0].GetUInt64());
-        while (events->NextRow());
-
-        size_t eligibleSpawns = 0;
-        for (auto const& [guid, spawn] : sObjectMgr->GetAllCreatureData())
+        auto deadline = std::chrono::steady_clock::now() + ZonePetBuildBudget;
+        if (ZonePetQuery)
         {
-            if (!spawn.dbData || spawn.poolId || spawn.spawnTrackingData || eventSpawns.contains(guid) ||
-                !spawn.spawnGroupData || !(spawn.spawnGroupData->flags & SPAWNGROUP_FLAG_SYSTEM))
-                continue;
-
-            CreatureTemplate const* source = sObjectMgr->GetCreatureTemplate(spawn.id);
-            if (!source || source->type != CREATURE_TYPE_BEAST || !std::ranges::any_of(spawn.spawnDifficulties,
-                [&](Difficulty difficulty) { return IsSafeBeast(*source, difficulty, true); }))
-                continue;
-
-            SpawnPhaseKey key{ spawn.phaseUseFlags, uint16(spawn.phaseId), spawn.phaseGroup, spawn.terrainSwapMap };
-            auto [phase, inserted] = SpawnPhases.try_emplace(key);
-            if (inserted)
-            {
-                PhasingHandler::InitDbPhaseShift(phase->second, spawn.phaseUseFlags, uint16(spawn.phaseId), spawn.phaseGroup);
-                PhasingHandler::InitDbVisibleMapId(phase->second, spawn.terrainSwapMap);
-            }
-            // Personal phases need the actual viewer's spawned object to establish provenance.
-            if (phase->second.HasPersonalPhase())
-                continue;
-            // CreatureData omits zoneId, and many world rows have a zero or stale value.
-            uint32 terrain = spawn.terrainSwapMap >= 0 ? uint32(spawn.terrainSwapMap) : spawn.mapId;
-            uint32 zone = sTerrainMgr.GetZoneId(phase->second, spawn.mapId, spawn.spawnPoint);
-            if (!zone)
-                continue;
-
-            ++eligibleSpawns;
-            for (Difficulty difficulty : spawn.spawnDifficulties)
-                if (IsSafeBeast(*source, difficulty, true))
-                    ZoneBeasts[{ spawn.mapId, zone, difficulty, terrain }].push_back({
-                        spawn.id, guid, &phase->second, source->IsExotic(source->GetDifficulty(difficulty)) });
+            if (!ZonePetQuery->InvokeIfReady())
+                return;
+            ZonePetQuery.reset();
         }
 
-        size_t candidates = 0;
-        for (auto& [key, beasts] : ZoneBeasts)
+        // Use the world thread for ObjectMgr access, which may change during play.
+        while (ZonePetRows && std::chrono::steady_clock::now() < deadline)
         {
-            std::ranges::sort(beasts, {}, [](ZoneBeast const& beast) { return std::pair(beast.entry, beast.spawn); });
-            std::unordered_set<PhaseShift const*> phases;
-            uint32 previousEntry = 0;
-            auto duplicates = std::ranges::remove_if(beasts, [&](ZoneBeast const& beast)
-            {
-                if (beast.entry != previousEntry)
-                {
-                    previousEntry = beast.entry;
-                    phases.clear();
-                }
-                return !phases.insert(beast.phase).second;
-            });
-            beasts.erase(duplicates.begin(), duplicates.end());
-            beasts.shrink_to_fit();
-            candidates += beasts.size();
+            IndexZonePetSpawn(ZonePetRows->Fetch());
+            if (!ZonePetRows->NextRow())
+                ZonePetRows.reset();
         }
-        TC_LOG_INFO("server.loading", "NorthgateAssist: indexed {} hunter candidates from {} spawns in {} map/zone/difficulty/terrain buckets",
-            candidates, eligibleSpawns, ZoneBeasts.size());
+        if (ZonePetRows)
+            return;
+
+        ZonePetIndexReady = true;
+        TC_LOG_INFO("server.loading", "NorthgateAssist: indexed {} hunter candidates in {} zone/grid buckets in {} ms{}",
+            ZonePetCandidates, ZoneBeasts.size(), GetMSTimeDiffToNow(ZonePetBuildStarted),
+            ZonePetCandidates ? "" : " (using hunter defaults)");
     }
 
     void LoadAssistDefaultPets()
@@ -353,7 +442,10 @@ namespace NorthgateAssist
         _retryMs = 0;
         _secondRetryMs = 0;
         _zone = 0;
+        _grid = 0;
+        _map = 0;
         _terrain = 0;
+        _zonePetIndexReady = false;
         _petSpawn = 0;
         _secondBeastSpawn = 0;
         _ownerPhase.reset();
@@ -444,16 +536,18 @@ namespace NorthgateAssist
         {
             uint32 terrain = PhasingHandler::GetTerrainMapId(owner.GetPhaseShift(), owner.GetMapId(), owner.GetMap()->GetTerrain(),
                 owner.GetPositionX(), owner.GetPositionY());
-            bool zoneChanged = _zone != zone || _terrain != terrain;
+            uint32 grid = Trinity::ComputeGridCoord(owner.GetPositionX(), owner.GetPositionY()).GetId();
+            bool zoneChanged = _map != owner.GetMapId() || _zone != zone || _terrain != terrain;
             // Exotic Beasts (53270) is a level-10 Beast Mastery specialization grant.
             bool allowExotic = profile.spec == AssistSpec::HunterBeastMastery && _companion->GetLevel() >= 10;
-            bool eligibilityChanged = zoneChanged || phaseChanged || _allowExotic != allowExotic;
+            bool eligibilityChanged = zoneChanged || phaseChanged || _allowExotic != allowExotic ||
+                _grid != grid || _zonePetIndexReady != ZonePetIndexReady;
             if (eligibilityChanged || !_petEntry)
             {
-                uint32 previous = std::exchange(_previousBeast, 0);
+                uint32 previous = ZonePetIndexReady ? std::exchange(_previousBeast, 0) : 0;
                 if (!previous && zoneChanged)
                     previous = _petEntry;
-                ZoneBeast choice = PickBeast(owner, zone, terrain, allowExotic, previous, zoneChanged ? 0 : _petSpawn);
+                ZoneBeast choice = PickBeast(owner, zone, grid, terrain, allowExotic, previous, zoneChanged ? 0 : _petSpawn);
                 if (zoneChanged || _petEntry != choice.entry || _petSpawn != choice.spawn)
                 {
                     Remove(_pet);
@@ -464,8 +558,11 @@ namespace NorthgateAssist
                         owner.GetGUID().ToString(), owner.GetMapId(), zone, _petEntry, _petSpawn);
                 }
                 _zone = zone;
+                _grid = grid;
+                _map = owner.GetMapId();
                 _terrain = terrain;
                 _allowExotic = allowExotic;
+                _zonePetIndexReady = ZonePetIndexReady;
             }
 
             // Beastly Companion uses the secondary slot for a second local beast.
@@ -474,7 +571,7 @@ namespace NorthgateAssist
                 if (eligibilityChanged || !_secondBeastEntry)
                 {
                     bool keepSecond = !zoneChanged && _secondBeastEntry != _petEntry;
-                    ZoneBeast choice = PickBeast(owner, zone, terrain, allowExotic, _petEntry, keepSecond ? _secondBeastSpawn : 0);
+                    ZoneBeast choice = PickBeast(owner, zone, grid, terrain, allowExotic, _petEntry, keepSecond ? _secondBeastSpawn : 0);
                     if (zoneChanged || _secondBeastEntry != choice.entry || _secondBeastSpawn != choice.spawn)
                     {
                         Remove(_guardian);
