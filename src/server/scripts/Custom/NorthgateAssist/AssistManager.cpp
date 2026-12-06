@@ -3,6 +3,7 @@
  */
 
 #include "AssistManager.h"
+#include "AssistSummons.h"
 #include "AssistPairing.h"
 #include "Chat.h"
 #include "Creature.h"
@@ -50,6 +51,7 @@ namespace NorthgateAssist
         AssistPairing::Instance().LoadAppearances();
         LoadAssistRotations();
         LoadAssistPassives();
+        LoadAssistDefaultPets();
 
         for (AssistSpecProfile const& profile : GetAllSpecProfiles())
             if (char const* issue = GetSpecProfileIssue(profile))
@@ -374,24 +376,34 @@ namespace NorthgateAssist
 
             Creature const* bot = ObjectAccessor::GetCreature(*player, member.guid);
             std::string companionName = bot ? bot->GetName() : GetSpecProfile(member.spec).displayName;
-            for (AssistSpellDef const& def : *rotation)
+            auto announce = [&](uint32 spellId)
             {
-                if (def.minLevel > newLevel || !learned.insert(def.spellId).second)
-                    continue;
+                if (!learned.insert(spellId).second)
+                    return;
 
-                SpellInfo const* info = sSpellMgr->GetSpellInfo(def.spellId, DIFFICULTY_NONE);
+                SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
                 if (!info || !info->SpellName)
-                    continue;
+                    return;
 
                 char const* name = info->SpellName->Str[locale];
                 if (!name || !*name)
                     name = info->SpellName->Str[DEFAULT_LOCALE];
                 if (!name || !*name)
-                    continue;
+                    return;
 
                 chat.SendSysMessage(Trinity::StringFormat("[Спутники] {} освоил: {}", companionName, name));
-                SendAssistAddonMessage(player, Trinity::StringFormat("U\t{}\t{}", def.spellId, name));
-            }
+                SendAssistAddonMessage(player, Trinity::StringFormat("U\t{}\t{}", spellId, name));
+            };
+
+            for (AssistSpellDef const& def : *rotation)
+                if (def.minLevel <= newLevel)
+                    announce(def.spellId);
+            AssistSpecProfile const& profile = GetSpecProfile(member.spec);
+            if (profile.petSpell && profile.petLevel > oldLevel && profile.petLevel <= newLevel)
+                announce(profile.petSpell);
+            if (member.spec == AssistSpec::HunterBeastMastery && profile.secondarySummonLevel > oldLevel &&
+                profile.secondarySummonLevel <= newLevel)
+                announce(386870); // Beastly Companion
         }
     }
 

@@ -53,6 +53,14 @@ namespace NorthgateAssist
         RogueAssassination = 14,
         RogueOutlaw        = 15,
         PriestShadow       = 16,
+        HunterSurvival     = 17,
+        HunterMarksmanship = 18,
+        WarlockAffliction  = 19,
+        WarlockDemonology  = 20,
+        WarlockDestruction = 21,
+        DeathKnightBlood   = 22,
+        DeathKnightFrost   = 23,
+        DeathKnightUnholy  = 24,
 
         Count
     };
@@ -86,7 +94,10 @@ namespace NorthgateAssist
         SelfHasAura,
         Stealthed,
         InMelee,
-        Tanking
+        Tanking,
+        Rime,
+        TargetAuraRefresh,
+        SelfAuraStacksBelow
     };
 
     struct AssistCondition
@@ -151,6 +162,11 @@ namespace NorthgateAssist
         std::vector<AssistSpellDef> legacySpells; // Existing per-action tuning
         std::vector<AssistSpellDef> starterSpells;
         bool dataBacked = false; // Data-backed profiles use real casts and are advertised only with rotation data
+        uint32 petEntry = 0;
+        uint8 petLevel = 1;
+        float summonDamageShare = 0.0f;
+        uint8 secondarySummonLevel = 0;
+        uint32 petSpell = 0;
     };
 
     struct AssistConfig

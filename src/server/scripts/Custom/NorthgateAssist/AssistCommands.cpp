@@ -36,6 +36,11 @@ namespace
             AssistManager::Instance().LoadConfig();
         }
 
+        void OnStartup() override
+        {
+            BuildAssistZonePetIndex();
+        }
+
         void OnUpdate(uint32 diff) override
         {
             AssistManager::Instance().Update(diff);
@@ -60,6 +65,12 @@ namespace
         void OnMapChanged(Player* player) override
         {
             AssistManager::Instance().OnPlayerMapChanged(player);
+        }
+
+        void OnUpdateZone(Player* player, uint32 zone, uint32 /*area*/) override
+        {
+            if (AssistSquad* squad = AssistManager::Instance().GetSquad(player->GetGUID()))
+                squad->OnOwnerZoneChanged(*player, zone);
         }
 
         void OnLevelChanged(Player* player, uint8 oldLevel) override
@@ -513,6 +524,7 @@ void AddSC_northgate_assist()
     new northgate_assist_worldscript();
     new northgate_assist_playerscript();
     new npc_northgate_assist();
+    AddSC_northgate_assist_summon();
     new northgate_assist_unitscript();
     new northgate_assist_commandscript();
 }

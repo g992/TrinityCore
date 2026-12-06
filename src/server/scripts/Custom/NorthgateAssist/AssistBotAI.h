@@ -5,10 +5,13 @@
 #ifndef NORTHGATE_ASSIST_BOT_AI_H
 #define NORTHGATE_ASSIST_BOT_AI_H
 
+#include "AssistSummons.h"
 #include "AssistTypes.h"
 #include "ObjectGuid.h"
 #include "ScriptedCreature.h"
+#include <array>
 #include <unordered_map>
+#include <utility>
 
 class Player;
 class SpellInfo;
@@ -23,8 +26,10 @@ namespace NorthgateAssist
     public:
         explicit AssistBotAI(Creature* creature);
 
-        void BindToSquad(ObjectGuid ownerGuid, AssistSpec spec, uint8 formationSlot);
+        void BindToSquad(ObjectGuid ownerGuid, AssistSpec spec, uint8 formationSlot, uint32 previousBeast = 0);
         void SyncWithOwner(Player* owner);
+        void OnOwnerZoneChanged(Player const& owner, uint32 zone);
+        void ClearSummons() { _summons.Clear(); }
 
         Creature* GetBot() const { return me; }
         AssistSpec GetSpec() const { return _spec; }
@@ -53,6 +58,7 @@ namespace NorthgateAssist
         void UpdateAI(uint32 diff) override;
         void OnSpellCast(SpellInfo const* spell) override;
         void OnSpellFailed(SpellInfo const* spell) override;
+        void SpellHitTarget(WorldObject* target, SpellInfo const* spell) override;
         void DamageDealt(Unit* victim, uint32& damage, DamageEffectType type) override;
         void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType type, SpellInfo const* spellInfo) override;
         void ModifyHealDone(Unit const* receiver, uint32& amount) override;
@@ -71,6 +77,8 @@ namespace NorthgateAssist
         bool UsesNativeRage() const;
         void MaintainClassAuras();
         void ClearBeacon();
+        void SpendClassResource(uint32 spellId);
+        uint8 GetRuneCost(uint32 spellId) const;
 
         void PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee);
         bool TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal);
@@ -103,7 +111,22 @@ namespace NorthgateAssist
         uint32 _pendingUntil = 0;
         ObjectGuid _pendingHealTarget;
 
-        // One class resource per Stage 2 profile. Rogue points belong to _comboTarget.
+        // Focus and runic power are whole points. Warlock shards use tenths.
+        AssistSummons _summons;
+        uint32 _focusTimer = 0;
+        std::array<uint32, 6> _runes{};
+        std::array<uint32, 3> _runeLanes{};
+        std::array<std::pair<uint32, uint64>, 5> _recentDamage{};
+        bool _rime = false;
+        bool _demonicCore = false;
+        uint8 _tipOfTheSpear = 0;
+        bool _suddenDoom = false;
+        bool _deathStrikeHitPending = false;
+        mutable uint8 _rapidFireHits = 0;
+        uint32 _rainUntil = 0;
+        uint32 _rainHitDamage = 0;
+        mutable uint8 _rainHits = 0;
+        // Rogue points belong to _comboTarget.
         int32 _classResource = 0;
         ObjectGuid _comboTarget;
         uint32 _classAction = 0;

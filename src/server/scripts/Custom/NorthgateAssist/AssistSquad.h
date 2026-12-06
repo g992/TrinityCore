@@ -29,6 +29,7 @@ namespace NorthgateAssist
         bool isMainTank      = false;
         bool isTankHealer    = false;
         uint8 formationSlot  = 0;
+        uint32 hunterPetEntry  = 0;
         uint32 respawnAt     = 0;   // GameTime ms when a dead bot comes back (0 = alive)
     };
 
@@ -56,24 +57,27 @@ namespace NorthgateAssist
         void SetForcedTarget(ObjectGuid targetGuid) { _forcedTargetGuid = targetGuid; }
         void ClearForcedTarget() { _forcedTargetGuid.Clear(); }
 
-        Creature* AddBot(Player* owner, AssistSpec spec);
+        Creature* AddBot(Player* owner, AssistSpec spec, uint32 previousBeast = 0);
         void DismissAll();
         void ReplaceAll(Player* owner, AssistSpec spec); // open-world companion swap
         bool DismissBot(ObjectGuid botGuid);
         void CleanupInvalidMembers(Player* owner);
 
         void SyncAllWithOwner(Player* owner);
+        void OnOwnerZoneChanged(Player& owner, uint32 zone);
         void RelocateToOwner(Player* owner);
         void RecallToOwner(Player* owner);
 
         std::vector<AssistMember> const& GetMembers() const { return _members; }
         size_t GetMemberCount() const { return _members.size(); }
+        AssistMember* FindMember(ObjectGuid botGuid);
         AssistMember const* FindMember(ObjectGuid botGuid) const;
 
         // Shared tactical queries
         std::vector<Unit*> GetAllies(Player* owner) const;
         std::vector<Unit*> GetCombatEnemies(Player* owner) const;
         Unit* GetPriorityTarget(Player* owner, Creature const* requester) const;
+        Unit* GetPriorityTarget(Player* owner, Creature const* requester, std::vector<Unit*> const& enemies) const;
         bool IsOwnerOrSquadInCombat(Player* owner) const;
         bool IsAlly(ObjectGuid guid, Player* owner) const;
 
@@ -95,11 +99,14 @@ namespace NorthgateAssist
         TempSummon* SummonBot(Player* owner, AssistSpec spec, uint8 slot);
         void UpdateVirtualParty(Player* owner, ObjectGuid excludedGuid);
         void ClearVirtualParty(Player* owner);
+        void DespawnBots(Player* owner, std::vector<ObjectGuid> guids) const;
         void SendAddonState(Player* owner);
         void RebalanceRoles();
         uint32 GetMaxAllowedBots(Player* owner) const;
 
         ObjectGuid _ownerGuid;
+        uint32 _mapId = 0;
+        uint32 _instanceId = 0;
         AssistMode _mode = AssistMode::Slave;
         ObjectGuid _forcedTargetGuid;
         bool _stayInPlace = false;

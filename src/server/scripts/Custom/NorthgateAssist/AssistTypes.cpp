@@ -3,6 +3,7 @@
  */
 
 #include "AssistTypes.h"
+#include "AssistSummons.h"
 #include "DatabaseEnv.h"
 #include "CreatureData.h"
 #include "DB2Stores.h"
@@ -70,6 +71,8 @@ namespace NorthgateAssist
                 return AssistCondition{ C::Stealthed };
             if (token == "in_melee")
                 return AssistCondition{ C::InMelee };
+            if (token == "rime")
+                return AssistCondition{ C::Rime };
             if (token == "tanking")
                 return AssistCondition{ C::Tanking };
 
@@ -77,7 +80,8 @@ namespace NorthgateAssist
             {
                 { "target_hp<", C::TargetHp }, { "self_hp<", C::SelfHp }, { "owner_hp<", C::OwnerHp },
                 { "enemies>=", C::Enemies }, { "target_missing_aura=", C::TargetMissingAura },
-                { "self_missing_aura=", C::SelfMissingAura }, { "self_has_aura=", C::SelfHasAura }
+                { "self_missing_aura=", C::SelfMissingAura }, { "self_has_aura=", C::SelfHasAura }, { "target_refresh_aura=", C::TargetAuraRefresh },
+                { "self_aura_under_three=", C::SelfAuraStacksBelow }
             };
             for (auto const& [prefix, kind] : prefixes)
             {
@@ -97,7 +101,7 @@ namespace NorthgateAssist
                 auto [end, error] = std::from_chars(number.data(), number.data() + number.size(), value);
                 if (error != std::errc{} || end != number.data() + number.size())
                     return std::nullopt;
-                if ((hp && value > 100) || ((kind == C::TargetMissingAura || kind == C::SelfMissingAura || kind == C::SelfHasAura) && !value))
+                if ((hp && value > 100) || ((kind == C::TargetMissingAura || kind == C::SelfMissingAura || kind == C::SelfHasAura || kind == C::TargetAuraRefresh || kind == C::SelfAuraStacksBelow) && !value))
                     return std::nullopt;
                 return AssistCondition{ kind, value, inclusive };
             }
@@ -215,7 +219,7 @@ namespace NorthgateAssist
                     AssistSpec::MageFrost, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 3,
                     "frost", "Маг Лёд (РДД)",
                     26.0f, 0.80f, 8 /*CLASS_MAGE*/, 0, 0.0f,
-                    ChrSpecialization::MageFrost, AssistPetPolicy::None, AssistFormPolicy::None,
+                    ChrSpecialization::MageFrost, AssistPetPolicy::Fixed, AssistFormPolicy::None,
                     {
                         { 2139,   K::Interrupt,     24000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Counterspell
                         { 45438,  K::Defensive,    240000, 0.0f,  0.0f,  20.0f, 1, 1.0f }, // Ice Block
@@ -230,7 +234,8 @@ namespace NorthgateAssist
                     },
                     {
                         { 116, K::DamageSingle, 0, 0.0f, 40.0f }
-                    }
+                    },
+                    false, 78116, 55, 0.13f, 0, 31687
                 },
                 // 4: Beast Mastery Hunter (Ranged DPS)
                 {
@@ -245,11 +250,13 @@ namespace NorthgateAssist
                         { 2643,   K::DamageAoe,      4500, 0.0f, 40.0f, 100.0f, 3, 0.90f }, // Multi-Shot
                         { 53351,  K::DamageSingle,  10000, 0.0f, 40.0f,  20.0f, 1, 1.50f }, // Kill Shot
                         { 217200, K::DamageSingle,  12000, 0.0f, 40.0f, 100.0f, 1, 1.15f }, // Barbed Shot
+                        { 34026,  K::DamageSingle,   6000, 0.0f, 35.0f }, // Kill Command
                         { 193455, K::DamageSingle,      0, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Cobra Shot
                     },
                     {
                         { 56641, K::DamageSingle, 0, 0.0f, 40.0f }
-                    }
+                    },
+                    false, 0, 1, 0.27f, 55
                 },
                 // 5: Discipline Priest (Healer that heals by dealing damage - Atonement)
                 {
@@ -495,6 +502,168 @@ namespace NorthgateAssist
                     },
                     { { 585, K::DamageSingle, 0, 0.0f, 30.0f } },
                     true
+                },
+                {
+                    AssistSpec::HunterSurvival, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 17,
+                    "surv", "Охотник Выживание (Мили-ДД)",
+                    3.5f, 0.95f, 3, 0, 0.0f,
+                    ChrSpecialization::HunterSurvival, AssistPetPolicy::ZoneBeast, AssistFormPolicy::None,
+                    {
+                        { 186265, K::Defensive, 180000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Aspect of the Turtle
+                        { 109304, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Exhilaration
+                        { 187707, K::Interrupt, 15000, 0.0f, 5.0f, 100.0f, 1, 1.00f }, // Muzzle
+                        { 190925, K::GapCloser, 20000, 8.0f, 30.0f, 100.0f, 1, 0.00f }, // Harpoon
+                        { 1250646, K::Cooldown, 60000, 0.0f, 8.0f, 100.0f, 1, 1.00f }, // Takedown
+                        { 259587, K::DamageAoe, 12000, 0.0f, 30.0f, 100.0f, 1, 1.00f }, // Wildfire Bomb on packs
+                        { 259489, K::DamageSingle, 6000, 0.0f, 30.0f, 100.0f, 1, 1.00f }, // Kill Command
+                        { 186270, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.20f }, // Raptor Strike
+                        { 259587, K::DamageSingle, 12000, 0.0f, 30.0f, 100.0f, 1, 0.95f }, // Wildfire Bomb on one target
+                        { 56641, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Steady Shot
+                    },
+                    { { 56641, K::DamageSingle, 0, 0.0f, 40.0f } },
+                    true, 0, 1, 0.22f, 0, 0
+                },
+                {
+                    AssistSpec::HunterMarksmanship, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 18,
+                    "mm", "Охотник Стрельба (РДД)",
+                    28.0f, 0.85f, 3, 0, 0.0f,
+                    ChrSpecialization::HunterMarksmanship, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 186265, K::Defensive, 180000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Aspect of the Turtle
+                        { 109304, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Exhilaration
+                        { 147362, K::Interrupt, 24000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Counter Shot
+                        { 288613, K::Cooldown, 120000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Trueshot
+                        { 53351, K::DamageSingle, 10000, 0.0f, 40.0f, 100.0f, 1, 1.40f }, // Kill Shot
+                        { 257620, K::DamageAoe, 0, 0.0f, 40.0f, 100.0f, 1, 0.75f }, // Multi-Shot on packs
+                        { 19434, K::DamageSingle, 9000, 0.0f, 40.0f, 100.0f, 1, 1.65f }, // Aimed Shot
+                        { 257044, K::DamageSingle, 18000, 0.0f, 40.0f, 100.0f, 1, 1.35f }, // Rapid Fire
+                        { 185358, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Arcane Shot
+                        { 56641, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Steady Shot
+                    },
+                    { { 56641, K::DamageSingle, 0, 0.0f, 40.0f } },
+                    true, 0, 1, 0.00f, 0, 0
+                },
+                {
+                    AssistSpec::WarlockAffliction, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 19,
+                    "aff", "Чернокнижник Колдовство (РДД)",
+                    25.0f, 0.88f, 9, 0, 0.0f,
+                    ChrSpecialization::WarlockAffliction, AssistPetPolicy::Fixed, AssistFormPolicy::None,
+                    {
+                        { 104773, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Unending Resolve
+                        { 108416, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Dark Pact
+                        { 48181, K::DamageSingle, 15000, 0.0f, 40.0f, 100.0f, 1, 1.16f }, // Haunt
+                        { 980, K::DamageSingle, 5000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Agony
+                        { 172, K::DamageSingle, 5000, 0.0f, 40.0f, 100.0f, 1, 0.65f }, // Corruption
+                        { 27243, K::DamageAoe, 8000, 0.0f, 40.0f, 100.0f, 1, 0.95f }, // Seed of Corruption on packs
+                        { 1259790, K::DamageSingle, 4000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Unstable Affliction
+                        { 205180, K::Cooldown, 120000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Summon Darkglare
+                        { 198590, K::DamageSingle, 5000, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Drain Soul on low-health targets
+                        { 686, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.95f }, // Shadow Bolt
+                    },
+                    { { 686, K::DamageSingle, 0, 0.0f, 40.0f } },
+                    true, 417, 25, 0.17f, 35, 691
+                },
+                {
+                    AssistSpec::WarlockDemonology, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 20,
+                    "demo", "Чернокнижник Демонология (РДД)",
+                    25.0f, 0.92f, 9, 0, 0.0f,
+                    ChrSpecialization::WarlockDemonology, AssistPetPolicy::Fixed, AssistFormPolicy::None,
+                    {
+                        { 104773, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Unending Resolve
+                        { 108416, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Dark Pact
+                        { 265187, K::Cooldown, 90000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Summon Demonic Tyrant
+                        { 86040, K::DamageAoe, 0, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Hand of Guldan impact on packs
+                        { 86040, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.35f }, // Hand of Guldan impact
+                        { 264178, K::DamageSingle, 12000, 0.0f, 40.0f, 100.0f, 1, 1.05f }, // Demonbolt
+                        { 30283, K::DamageAoe, 60000, 0.0f, 30.0f, 100.0f, 1, 0.00f }, // Shadowfury on packs
+                        { 686, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.95f }, // Shadow Bolt
+                    },
+                    { { 686, K::DamageSingle, 0, 0.0f, 40.0f } },
+                    true, 17252, 10, 0.26f, 35, 30146
+                },
+                {
+                    AssistSpec::WarlockDestruction, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 21,
+                    "destro", "Чернокнижник Разрушение (РДД)",
+                    25.0f, 0.85f, 9, 0, 0.0f,
+                    ChrSpecialization::WarlockDestruction, AssistPetPolicy::Fixed, AssistFormPolicy::None,
+                    {
+                        { 104773, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Unending Resolve
+                        { 108416, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Dark Pact
+                        { 1122, K::Cooldown, 120000, 0.0f, 40.0f, 100.0f, 1, 1.00f }, // Summon Infernal
+                        { 348, K::DamageSingle, 4500, 0.0f, 40.0f, 100.0f, 1, 0.72f }, // Immolate
+                        { 17877, K::DamageSingle, 12000, 0.0f, 40.0f, 100.0f, 1, 1.30f }, // Shadowburn
+                        { 5740, K::DamageAoe, 8500, 0.0f, 40.0f, 100.0f, 1, 0.90f }, // Rain of Fire on packs
+                        { 116858, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.65f }, // Chaos Bolt
+                        { 17962, K::DamageSingle, 9000, 0.0f, 40.0f, 100.0f, 1, 1.12f }, // Conflagrate
+                        { 6353, K::DamageSingle, 45000, 0.0f, 40.0f, 100.0f, 1, 1.40f }, // Soul Fire
+                        { 29722, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.98f }, // Incinerate
+                        { 686, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.95f }, // Shadow Bolt
+                    },
+                    { { 686, K::DamageSingle, 0, 0.0f, 40.0f } },
+                    true, 416, 5, 0.16f, 40, 688
+                },
+                {
+                    AssistSpec::DeathKnightBlood, AssistRole::Tank, CREATURE_ENTRY_BASE + 22,
+                    "blood", "Рыцарь смерти Кровь (Танк)",
+                    3.0f, 1.40f, 6, 0, 0.0f,
+                    ChrSpecialization::DeathKnightBlood, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 55233, K::Defensive, 90000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Vampiric Blood
+                        { 48792, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Icebound Fortitude
+                        { 48707, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Anti-Magic Shell
+                        { 47528, K::Interrupt, 15000, 0.0f, 15.0f, 100.0f, 1, 1.00f }, // Mind Freeze
+                        { 56222, K::Taunt, 8000, 0.0f, 30.0f, 100.0f, 1, 1.00f }, // Dark Command
+                        { 49998, K::DamageSingle, 6000, 0.0f, 5.0f, 100.0f, 1, 1.15f }, // Reactive Death Strike
+                        { 195182, K::DamageSingle, 5000, 0.0f, 5.0f, 100.0f, 1, 1.02f }, // Marrowrend for Bone Shield
+                        { 43265, K::DamageAoe, 30000, 0.0f, 8.0f, 100.0f, 1, 0.78f }, // Death and Decay on packs
+                        { 50842, K::DamageAoe, 7500, 0.0f, 8.0f, 100.0f, 1, 0.82f }, // Blood Boil on packs
+                        { 206930, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.12f }, // Heart Strike
+                        { 50842, K::DamageSingle, 7500, 0.0f, 8.0f, 100.0f, 1, 0.80f }, // Blood Boil while runes recharge
+                        { 316239, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.95f }, // Rune Strike
+                    },
+                    { { 316239, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true, 0, 1, 0.00f, 0, 0
+                },
+                {
+                    AssistSpec::DeathKnightFrost, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 23,
+                    "dk_frost", "Рыцарь смерти Лёд (Мили-ДД)",
+                    3.5f, 1.00f, 6, 0, 0.0f,
+                    ChrSpecialization::DeathKnightFrost, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 48792, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Icebound Fortitude
+                        { 48707, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Anti-Magic Shell
+                        { 47528, K::Interrupt, 15000, 0.0f, 15.0f, 100.0f, 1, 1.00f }, // Mind Freeze
+                        { 51271, K::Cooldown, 45000, 0.0f, 8.0f, 100.0f, 1, 1.00f }, // Pillar of Frost
+                        { 196770, K::DamageAoe, 20000, 0.0f, 8.0f, 100.0f, 1, 0.90f }, // Remorseless Winter on packs
+                        { 49184, K::DamageSingle, 0, 0.0f, 25.0f, 100.0f, 1, 0.88f }, // Howling Blast with Rime
+                        { 49184, K::DamageAoe, 3000, 0.0f, 25.0f, 100.0f, 1, 0.76f }, // Howling Blast on packs
+                        { 222026, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.24f }, // Frost Strike main-hand hit
+                        { 222024, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.48f }, // Obliterate main-hand hit
+                        { 316239, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.95f }, // Rune Strike
+                    },
+                    { { 316239, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true, 0, 1, 0.00f, 0, 0
+                },
+                {
+                    AssistSpec::DeathKnightUnholy, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 24,
+                    "unholy", "Рыцарь смерти Нечестивость (Мили-ДД)",
+                    3.5f, 1.00f, 6, 0, 0.0f,
+                    ChrSpecialization::DeathKnightUnholy, AssistPetPolicy::Fixed, AssistFormPolicy::None,
+                    {
+                        { 48792, K::Defensive, 120000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Icebound Fortitude
+                        { 48707, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.00f }, // Anti-Magic Shell
+                        { 47528, K::Interrupt, 15000, 0.0f, 15.0f, 100.0f, 1, 1.00f }, // Mind Freeze
+                        { 42650, K::Cooldown, 180000, 0.0f, 25.0f, 100.0f, 1, 1.00f }, // Army of the Dead
+                        { 77575, K::DamageSingle, 6000, 0.0f, 25.0f, 100.0f, 1, 1.00f }, // Outbreak
+                        { 43265, K::DamageAoe, 30000, 0.0f, 8.0f, 100.0f, 1, 0.80f }, // Death and Decay on packs
+                        { 207317, K::DamageAoe, 2000, 0.0f, 12.0f, 100.0f, 1, 0.80f }, // Epidemic on diseased packs
+                        { 47632, K::DamageSingle, 0, 0.0f, 25.0f, 100.0f, 1, 1.30f }, // Death Coil damage variant
+                        { 85948, K::DamageSingle, 6000, 0.0f, 5.0f, 100.0f, 1, 1.24f }, // Festering Strike
+                        { 55090, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.12f }, // Scourge Strike
+                        { 316239, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.95f }, // Rune Strike
+                    },
+                    { { 316239, K::DamageSingle, 0, 0.0f, 5.0f } },
+                    true, 26125, 15, 0.20f, 35, 46584
                 }
             };
             return profiles;
@@ -545,6 +714,16 @@ namespace NorthgateAssist
         CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(profile.creatureEntry);
         if (!creature || creature->Models.empty() || sObjectMgr->GetScriptName(creature->ScriptID) != "npc_northgate_assist")
             return "missing or invalid creature template";
+
+        if (profile.dataBacked && profile.petPolicy != AssistPetPolicy::None)
+        {
+            CreatureTemplate const* proxy = sObjectMgr->GetCreatureTemplate(ASSIST_SUMMON_ENTRY);
+            if (!proxy || sObjectMgr->GetScriptName(proxy->ScriptID) != "npc_northgate_assist_summon" ||
+                !IsAssistSummonSourceAvailable(ASSIST_SUMMON_ENTRY))
+                return "missing companion summon proxy";
+            if (profile.petPolicy == AssistPetPolicy::Fixed && !IsAssistSummonSourceAvailable(profile.petEntry))
+                return "missing or invalid fixed summon";
+        }
 
         for (AssistSpellDef const& spell : profile.starterSpells)
             if (!sSpellMgr->GetSpellInfo(spell.spellId, DIFFICULTY_NONE))
@@ -706,7 +885,8 @@ namespace NorthgateAssist
 
             for (AssistCondition const& condition : def.conditions)
                 if ((condition.kind == AssistConditionKind::TargetMissingAura || condition.kind == AssistConditionKind::SelfMissingAura ||
-                    condition.kind == AssistConditionKind::SelfHasAura) &&
+                    condition.kind == AssistConditionKind::SelfHasAura || condition.kind == AssistConditionKind::TargetAuraRefresh ||
+                    condition.kind == AssistConditionKind::SelfAuraStacksBelow) &&
                     !sSpellMgr->GetSpellInfo(condition.value, DIFFICULTY_NONE))
                 {
                     TC_LOG_ERROR("sql.sql", "northgate_assist_rotation: unknown aura {} ({}, priority {}, spell {}); keeping current rotations",
