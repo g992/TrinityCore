@@ -9,6 +9,9 @@
 #include "Creature.h"
 #include "MotionMaster.h"
 #include "Player.h"
+#include "SpellAuraEffects.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "ThreatManager.h"
 #include <algorithm>
 
@@ -26,7 +29,11 @@ namespace NorthgateAssist::Strategies
             {
                 if (def.kind != kind)
                     continue;
-                if ((kind == AssistSpellKind::Buff || kind == AssistSpellKind::HealHot) &&
+                bool tracksRefresh = std::ranges::any_of(def.conditions, [](AssistCondition const& condition)
+                {
+                    return condition.kind == AssistConditionKind::TargetAuraRefresh;
+                });
+                if ((kind == AssistSpellKind::Buff || kind == AssistSpellKind::HealHot) && !tracksRefresh &&
                     target->HasAura(def.spellId, bot.GetProfile().dataBacked ? bot.GetBot()->GetGUID() : ObjectGuid::Empty))
                     continue;
                 if (bot.CastAssistSpell(def, target, &squad, enemyCount))
@@ -80,6 +87,35 @@ namespace NorthgateAssist::Strategies
         {
             AssistMember const* member = unit ? squad.FindMember(unit->GetGUID()) : nullptr;
             return member && member->role == AssistRole::Tank;
+        }
+
+        bool TryHealerDispel(AssistBotAI& bot, AssistSquad& squad, std::vector<AssistSpellDef> const& rotation,
+            std::vector<Unit*> const& allies, uint32 enemyCount)
+        {
+            Creature const* caster = bot.GetBot();
+            for (AssistSpellDef const& def : rotation)
+            {
+                if (def.kind != AssistSpellKind::Dispel || caster->GetLevel() < def.minLevel)
+                    continue;
+                SpellInfo const* info = sSpellMgr->GetSpellInfo(def.spellId, DIFFICULTY_NONE);
+                if (!info)
+                    continue;
+                uint32 mask = 0;
+                for (SpellEffectInfo const& effect : info->GetEffects())
+                    if (effect.Effect == SPELL_EFFECT_DISPEL)
+                        mask |= SpellInfo::GetDispelMask(DispelType(effect.MiscValue));
+                for (Unit* ally : allies)
+                {
+                    if (!ally || !ally->IsAlive() || !caster->IsWithinDistInMap(ally, def.maxRange) ||
+                        !caster->IsWithinLOSInMap(ally) || !caster->IsValidAssistTarget(ally, info))
+                        continue;
+                    DispelChargesList dispellable;
+                    ally->GetDispellableAuraList(caster, mask, dispellable);
+                    if (!dispellable.empty() && bot.CastAssistSpell(def, ally, &squad, enemyCount))
+                        return true;
+                }
+            }
+            return false;
         }
 
         // Enemies that are not attacking a tank, the most dangerous first (hitting the healer / owner)
@@ -189,6 +225,7 @@ namespace NorthgateAssist::Strategies
         auto rotation = GetAssistRotation(bot.GetSpec(), me->GetLevel());
         uint32 enemyCount = static_cast<uint32>(enemies.size());
         bool holyPaladin = bot.GetSpec() == AssistSpec::PaladinHoly;
+        bool stageFour = UsesStageFourCombat(bot.GetSpec());
 
         // 0. Out-of-combat resurrection & buffs
         if (enemies.empty())
@@ -212,10 +249,12 @@ namespace NorthgateAssist::Strategies
         Unit* lowestAlly = nullptr;
         float lowestEffPct = 100.0f;
         uint32 injuredCount = 0;
+        std::vector<std::pair<float, Unit*>> injured;
 
         for (Unit* ally : allies)
         {
-            if (!ally || !ally->IsAlive() || !me->IsWithinDistInMap(ally, 40.0f))
+            if (!ally || !ally->IsAlive() || !me->IsWithinDistInMap(ally, 40.0f) ||
+                (stageFour && (!me->IsWithinLOSInMap(ally) || !me->IsValidAssistTarget(ally))))
                 continue;
 
             uint32 maxHp = std::max<uint32>(1, ally->GetMaxHealth());
@@ -234,8 +273,10 @@ namespace NorthgateAssist::Strategies
 
             if (effPct < 80.0f)
                 ++injuredCount;
+            if (stageFour && effPct < 95.0f)
+                injured.emplace_back(scorePct, ally);
 
-            if (scorePct < lowestEffPct)
+            if (scorePct < lowestEffPct && (!stageFour || effPct < 95.0f))
             {
                 lowestEffPct = scorePct;
                 lowestAlly = ally;
@@ -246,14 +287,47 @@ namespace NorthgateAssist::Strategies
         if (lowestAlly && lowestAlly->GetHealthPct() < 40.0f &&
             TrySpell(bot, squad, *rotation, AssistSpellKind::HealEmergency, lowestAlly, enemyCount))
             return;
+        if (stageFour && lowestAlly && !enemies.empty() &&
+            TrySpell(bot, squad, *rotation, AssistSpellKind::Buff, lowestAlly, enemyCount))
+            return;
 
         // 2. Dispel harmful magic/disease/poison/curse
-        if (TryUtility(bot, squad, *rotation, AssistSpellKind::Dispel, allies, enemyCount, Tactics::FindDispellableAlly))
+        if (stageFour ? TryHealerDispel(bot, squad, *rotation, allies, enemyCount) :
+            TryUtility(bot, squad, *rotation, AssistSpellKind::Dispel, allies, enemyCount, Tactics::FindDispellableAlly))
             return;
 
         // 3. AoE heal if 3+ allies are injured
-        if (injuredCount >= 3 && TrySpell(bot, squad, *rotation, AssistSpellKind::HealAoe, lowestAlly, enemyCount))
-            return;
+        if (injuredCount >= 3)
+        {
+            Unit* groupTarget = lowestAlly;
+            if (stageFour)
+            {
+                uint32 bestCluster = 2;
+                groupTarget = nullptr;
+                for (auto const& [score, candidate] : injured)
+                {
+                    uint32 cluster = 0;
+                    for (auto const& [allyScore, ally] : injured)
+                        if (ally->GetHealthPct() < 80.0f && candidate->IsWithinDistInMap(ally, 15.0f))
+                            ++cluster;
+                    if (cluster > bestCluster)
+                    {
+                        bestCluster = cluster;
+                        groupTarget = candidate;
+                    }
+                }
+            }
+            if (TrySpell(bot, squad, *rotation, AssistSpellKind::HealAoe, groupTarget, enemyCount))
+                return;
+        }
+
+        if (stageFour && (!lowestAlly || lowestAlly->GetHealthPct() >= 65.0f))
+        {
+            std::stable_sort(injured.begin(), injured.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+            for (auto const& [score, ally] : injured)
+                if (TrySpell(bot, squad, *rotation, AssistSpellKind::HealHot, ally, enemyCount))
+                    return;
+        }
 
         // 4. Direct heal (< 85%)
         if (lowestAlly && lowestAlly->GetHealthPct() < 85.0f &&
@@ -261,7 +335,7 @@ namespace NorthgateAssist::Strategies
             return;
 
         // 5. HoT maintenance on owner or injured ally (< 95%)
-        if (lowestAlly && lowestAlly->GetHealthPct() < 95.0f &&
+        if (!stageFour && lowestAlly && lowestAlly->GetHealthPct() < 95.0f &&
             TrySpell(bot, squad, *rotation, AssistSpellKind::HealHot, lowestAlly, enemyCount))
             return;
 
@@ -285,7 +359,7 @@ namespace NorthgateAssist::Strategies
         {
             if (Unit* target = squad.GetPriorityTarget(owner, me))
             {
-                if (holyPaladin && me->GetLevel() < 5)
+                if ((holyPaladin && me->GetLevel() < 5) || bot.GetSpec() == AssistSpec::MonkMistweaver)
                 {
                     if (!me->IsWithinMeleeRange(target))
                         me->GetMotionMaster()->MoveChase(target);
@@ -339,7 +413,15 @@ namespace NorthgateAssist::Strategies
                 return;
         }
 
-        Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
+        if (bot.WantsCloseRange(clusterCount))
+        {
+            if (me->GetLevel() < 10)
+                me->Attack(target, true);
+            if (!me->IsWithinDistInMap(target, 5.0f))
+                me->GetMotionMaster()->MoveChase(target, 3.0f);
+        }
+        else
+            Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
 
         if (TryCooldown(bot, squad, *rotation, target, clusterCount))
             return;

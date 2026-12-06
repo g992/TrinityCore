@@ -306,12 +306,16 @@ namespace NorthgateAssist
         }
 
         for (uint32 slot = 0; slot < 3; ++slot)
-            me->SetVirtualItem(slot, look->items[slot]);
+        {
+            _outfitItems[slot] = look->items[slot];
+            me->SetVirtualItem(slot, _formEquipmentHidden ? 0 : _outfitItems[slot]);
+        }
     }
 
     void AssistBotAI::Reset()
     {
         _summons.Clear();
+        ResetStageFour();
         _runes.fill(0);
         _runeLanes.fill(0);
         _focusTimer = 0;
@@ -343,6 +347,8 @@ namespace NorthgateAssist
         tick(_moveTimer);
         tick(_classAuraTimer);
         _summons.Tick(diff);
+        if (UsesStageFourCombat(_spec))
+            TickStageFour(diff);
         if (GetProfile().unitClass == CLASS_DEATH_KNIGHT)
         {
             for (uint32& rune : _runes)
@@ -491,9 +497,22 @@ namespace NorthgateAssist
         return _ownerGuid.IsEmpty() ? AssistPassiveModifiers{} : GetAssistPassives(_spec, me->GetLevel());
     }
 
-    void AssistBotAI::DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellInfo const* /*spellInfo*/)
+    void AssistBotAI::DamageTaken(Unit* attacker, uint32& damage, DamageEffectType type, SpellInfo const* spellInfo)
     {
+        if (_spec == AssistSpec::MonkBrewmaster && spellInfo && spellInfo->Id == 124255)
+            return; // Stagger damage has already been mitigated.
+
         float modifier = GetPassiveModifiers().damageTaken;
+        bool physical = !spellInfo || (spellInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_NORMAL);
+        if (_spec == AssistSpec::DruidGuardian && _formSpell == 5487 && me->GetShapeshiftForm() == FORM_BEAR_FORM && physical)
+            modifier *= me->HasAura(192081) ? 0.75f : 0.90f; // The armor-from-stat effect is player-only.
+        if (_spec == AssistSpec::DemonHunterVengeance)
+        {
+            if (me->HasAura(187827))
+                modifier *= 0.82f;
+            if (physical && me->HasAura(203819))
+                modifier *= 0.85f;
+        }
         if (damage && modifier != 1.0f)
             damage = static_cast<uint32>(std::clamp<double>(damage * static_cast<double>(modifier), 1.0, std::numeric_limits<uint32>::max()));
 
@@ -508,6 +527,8 @@ namespace NorthgateAssist
             }
             total += damage;
         }
+        else if (_spec == AssistSpec::MonkBrewmaster)
+            DeferStagger(attacker, damage, type, spellInfo);
     }
 
     uint32 AssistBotAI::EstimateHealAmount(AssistSpellDef const& def, Unit const* target, float actionBudget) const
@@ -580,6 +601,14 @@ namespace NorthgateAssist
         if (!spellInfo || !target)
             return false;
 
+        bool stageFour = UsesStageFourCombat(_spec);
+        if (stageFour)
+        {
+            spellInfo = sSpellMgr->GetSpellInfo(StageFourVariant(def.spellId), DIFFICULTY_NONE);
+            if (!spellInfo)
+                return false;
+        }
+
         uint32 castTime = spellInfo->CalcCastTime();
         if (spellInfo->IsChanneled())
             castTime = std::max<uint32>(castTime, static_cast<uint32>(std::max(0, spellInfo->GetMaxDuration())));
@@ -613,7 +642,7 @@ namespace NorthgateAssist
         }
         if (GetProfile().dataBacked || UsesFocus(_spec))
         {
-            _classAction = def.spellId;
+            _classAction = spellInfo->Id;
             if (UsesNativeRage() || (UsesTargetComboPoints(_spec) && me->GetMaxPower(POWER_ENERGY) > 0) ||
                 (_spec == AssistSpec::PaladinHoly && ResourceChange(def.spellId) >= 0 && me->GetMaxPower(POWER_MANA) > 0))
                 args.TriggerFlags &= ~TRIGGERED_IGNORE_POWER_COST;
@@ -621,6 +650,8 @@ namespace NorthgateAssist
             if (_spec == AssistSpec::MageFire && (def.spellId == 11366 || def.spellId == 2120) && me->HasAura(48108))
                 args.TriggerFlags |= TRIGGERED_CAST_DIRECTLY;
         }
+        if (stageFour)
+            PrepareStageFourCast(def, spellInfo, target, args, pendingDamage, pendingHeal, castTime);
 
         CastSpellTargetArg castTarget(target);
         if (NeedsDestination(spellInfo))
@@ -630,7 +661,7 @@ namespace NorthgateAssist
             else
                 castTarget.Targets->SetDst(target->GetPosition());
         }
-        SpellCastResult result = me->CastSpell(castTarget, def.spellId, args);
+        SpellCastResult result = me->CastSpell(castTarget, spellInfo->Id, args);
 
         if (result != SPELL_CAST_OK)
         {
@@ -638,16 +669,24 @@ namespace NorthgateAssist
             _deathStrikeHitPending = false;
             if (def.spellId == 5740)
                 _rainUntil = 0;
+            if (stageFour)
+                CancelStageFourCast(spellInfo->Id);
             _classAction = 0;
             return false;
         }
         return true;
     }
 
-    void AssistBotAI::ResolveSpellDamage(SpellInfo const* spellInfo, int32& damage) const
+    void AssistBotAI::ResolveSpellDamage(Unit const* victim, SpellInfo const* spellInfo, int32& damage) const
     {
         if (_scripted || damage <= 0)
             return;
+
+        if (UsesStageFourCombat(_spec) && spellInfo)
+        {
+            ResolveStageFourDamage(victim, spellInfo->Id, damage);
+            return;
+        }
 
         if (spellInfo && spellInfo->Id == 257045 && _spec == AssistSpec::HunterMarksmanship)
         {
@@ -709,10 +748,27 @@ namespace NorthgateAssist
             return;
         // DoT ticks: about a quarter of an average ability per tick
         damage = std::min<uint32>(damage, static_cast<uint32>(_abilityDamage * 0.25f) + 1);
+        if (UsesStageFourCombat(_spec))
+        {
+            uint32 now = GameTime::GetGameTimeMS();
+            if (now - _periodicBudgetStart >= IN_MILLISECONDS)
+            {
+                _periodicBudgetStart = now;
+                _periodicBudget = static_cast<uint32>(_abilityDamage * 0.55f) + 1;
+            }
+            damage = std::min(damage, _periodicBudget);
+            _periodicBudget -= damage;
+        }
     }
 
-    void AssistBotAI::ModifyHealDone(Unit const* /*receiver*/, uint32& amount)
+    void AssistBotAI::ModifyHealDone(Unit const* receiver, uint32& amount)
     {
+        if (UsesStageFourCombat(_spec) && receiver && !_scripted)
+        {
+            // This hook runs before health changes. UnitScript::OnHeal observes effective healing afterward.
+            float cap = GetProfile().role == AssistRole::Healer ? 0.20f : 0.06f;
+            amount = std::min(amount, static_cast<uint32>(receiver->GetMaxHealth() * cap));
+        }
         float modifier = GetPassiveModifiers().healingDone;
         if (amount && modifier != 1.0f)
             amount = static_cast<uint32>(std::clamp<double>(amount * static_cast<double>(modifier), 1.0, std::numeric_limits<int32>::max()));
@@ -720,7 +776,7 @@ namespace NorthgateAssist
 
     void AssistBotAI::ResolveHeal(Unit const* receiver, uint32& gain) const
     {
-        if (_scripted || gain == 0)
+        if (_scripted || gain == 0 || UsesStageFourCombat(_spec))
             return;
 
         if (_pendingUntil && GameTime::GetGameTimeMS() <= _pendingUntil && _pendingHeal &&
@@ -778,10 +834,13 @@ namespace NorthgateAssist
         uint32 spellId = GetProfile().stealthSpell ? GetProfile().stealthSpell : SPELL_GENERIC_COMPANION_STEALTH;
         if (UsesTargetComboPoints(_spec) && me->GetLevel() < 3)
             spellId = SPELL_GENERIC_COMPANION_STEALTH;
-        if (!me->AddAura(spellId, me) && spellId != SPELL_GENERIC_COMPANION_STEALTH)
-            me->AddAura(SPELL_GENERIC_COMPANION_STEALTH, me);
+        if (_spec == AssistSpec::DruidFeral && (me->GetLevel() < 15 || me->GetShapeshiftForm() != FORM_CAT_FORM))
+            spellId = SPELL_GENERIC_COMPANION_STEALTH;
+        Aura* stealth = me->AddAura(spellId, me);
+        if (!stealth && spellId != SPELL_GENERIC_COMPANION_STEALTH)
+            stealth = me->AddAura(SPELL_GENERIC_COMPANION_STEALTH, me);
 
-        _stealthed = true;
+        _stealthed = stealth != nullptr;
     }
 
     void AssistBotAI::LeaveStealth()
@@ -814,7 +873,8 @@ namespace NorthgateAssist
             return false;
 
         // Owner opened the fight: stealth companions keep stealth until their opener lands
-        bool hasOwnStealth = GetProfile().stealthSpell != 0;
+        bool hasOwnStealth = GetProfile().stealthSpell != 0 &&
+            (_spec != AssistSpec::DruidFeral || (me->GetLevel() >= 15 && me->GetShapeshiftForm() == FORM_CAT_FORM));
         if (ownerEngaged && hasOwnStealth)
             return false;
 
@@ -824,6 +884,9 @@ namespace NorthgateAssist
 
     bool AssistBotAI::CanUseResource(uint32 spellId, Unit const* target)
     {
+        if (UsesStageFourCombat(_spec))
+            return CanUseStageFourResource(spellId, target);
+
         if (UsesNativeRage())
             return true;
 
@@ -896,6 +959,11 @@ namespace NorthgateAssist
             return;
 
         _classAction = 0;
+        if (UsesStageFourCombat(_spec))
+        {
+            OnStageFourCast(_stageFourAction);
+            return;
+        }
         SpendClassResource(spell->Id);
         if (_spec == AssistSpec::WarlockDemonology)
         {
@@ -914,8 +982,15 @@ namespace NorthgateAssist
 
     void AssistBotAI::SpellHitTarget(WorldObject* target, SpellInfo const* spell)
     {
-        if (!target->ToUnit())
+        Unit const* unit = target->ToUnit();
+        if (!unit)
             return;
+
+        if (UsesStageFourCombat(_spec))
+        {
+            OnStageFourHit(unit, spell->Id);
+            return;
+        }
 
         if (_spec == AssistSpec::DeathKnightFrost && spell->Id == 222024 && me->GetLevel() >= 25)
             _rime = _rime || roll_chance(45);
@@ -943,6 +1018,8 @@ namespace NorthgateAssist
     {
         if (_classAction != spell->Id)
             return;
+        if (UsesStageFourCombat(_spec))
+            CancelStageFourCast(spell->Id);
         _classAction = 0;
         _pendingUntil = 0;
         _deathStrikeHitPending = false;
@@ -959,6 +1036,10 @@ namespace NorthgateAssist
             _classResource = std::min(ResourceCap(_spec), _classResource + 8);
         if (_spec == AssistSpec::DeathKnightUnholy && me->GetLevel() >= 25 && !_suddenDoom)
             _suddenDoom = roll_chance(20);
+        if (_spec == AssistSpec::DruidGuardian && _formSpell == 5487)
+            _classResource = std::min(100, _classResource + 4);
+        if (_spec == AssistSpec::ShamanEnhancement && me->GetLevel() >= 10 && roll_chance(30))
+            _classResource = std::min(10, _classResource + 1);
     }
 
     void AssistBotAI::ClearBeacon()
@@ -1053,6 +1134,18 @@ namespace NorthgateAssist
             _spellCooldowns[def.spellId] = 1000;
             return false;
         };
+
+        bool stageFour = UsesStageFourCombat(_spec);
+        if (stageFour)
+        {
+            if (std::optional<bool> result = TryStageFourSpecial(def, spellInfo, target))
+            {
+                _spellCooldowns[def.spellId] = *result ? def.cooldownMs : 1000;
+                if (*result)
+                    _gcdTimer = actionGcd;
+                return *result;
+            }
+        }
 
         // These spells require a player pet slot or create native guardians with their own AI.
         // Consume the same swing allocation as the persistent pet or the timed proxy.
@@ -1227,10 +1320,10 @@ namespace NorthgateAssist
             case AssistSpellKind::DamageSingle:
             {
                 float tipBonus = _spec == AssistSpec::HunterSurvival && def.spellId == 186270 && _tipOfTheSpear ? 1.15f : 1.0f;
-                uint32 amount = EstimateDamageAmount(def, actionBudget * tipBonus);
+                uint32 amount = EstimateDamageAmount(def, actionBudget * tipBonus * (stageFour ? StageFourDamageFactor(def.spellId) : 1.0f));
                 if (dataBacked)
                 {
-                    if (!cast(target, (HasDirectDamageEffect(spellInfo) || def.spellId == 257044) ? amount : 0))
+                    if (!cast(target, (stageFour || HasDirectDamageEffect(spellInfo) || def.spellId == 257044) ? amount : 0))
                         return false;
                     break;
                 }
@@ -1247,10 +1340,10 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::DamageAoe:
             {
-                uint32 amount = EstimateDamageAmount(def, actionBudget);
+                uint32 amount = EstimateDamageAmount(def, actionBudget * (stageFour ? StageFourDamageFactor(def.spellId) : 1.0f));
                 if (dataBacked)
                 {
-                    if (!cast(target, (HasDirectDamageEffect(spellInfo) || def.spellId == 5740) ? amount : 0))
+                    if (!cast(target, (stageFour || HasDirectDamageEffect(spellInfo) || def.spellId == 5740) ? amount : 0))
                         return false;
                     break;
                 }
@@ -1299,6 +1392,7 @@ namespace NorthgateAssist
     void AssistBotAI::JustDied(Unit* /*killer*/)
     {
         _summons.Clear();
+        ResetStageFour();
         ClearBeacon();
         RemoveFromOwnerVirtualParty();
     }
@@ -1306,6 +1400,7 @@ namespace NorthgateAssist
     void AssistBotAI::OnDespawn()
     {
         _summons.Clear();
+        ResetStageFour();
         ClearBeacon();
         RemoveFromOwnerVirtualParty();
     }
@@ -1345,6 +1440,7 @@ namespace NorthgateAssist
         }
 
         bool hasSummonPolicy = GetProfile().petPolicy != AssistPetPolicy::None;
+        bool stageFour = UsesStageFourCombat(_spec);
         if (hasSummonPolicy)
         {
             _summons.Refresh(*owner, GetProfile(), owner->GetZoneId());
@@ -1353,7 +1449,7 @@ namespace NorthgateAssist
         }
 
         bool casting = me->HasUnitState(UNIT_STATE_CASTING);
-        if (casting && !hasSummonPolicy && !IsTank())
+        if (casting && !hasSummonPolicy && !IsTank() && !stageFour)
             return;
 
         // 1. Tactical survival: step out of hostile AreaTriggers (void zones)
@@ -1366,6 +1462,11 @@ namespace NorthgateAssist
         // 2. Passive mode: cease combat and follow owner
         if (squad->GetMode() == AssistMode::Passive)
         {
+            if (stageFour)
+            {
+                _summons.ClearTimed();
+                MaintainForm(false, false);
+            }
             _summons.Assist(nullptr);
             if (me->IsInCombat())
             {
@@ -1377,16 +1478,22 @@ namespace NorthgateAssist
         }
 
         std::vector<Unit*> enemies = squad->GetCombatEnemies(owner, IsTank());
+        if (stageFour && !casting)
+            MaintainForm(!enemies.empty(), owner->HasStealthAura() || owner->HasInvisibilityAura());
 
         // 3. Stealth sync: never reveal a stealthed / invisible owner
         if (UpdateStealth(owner, !enemies.empty() || owner->IsInCombat()))
         {
+            if (stageFour)
+                _summons.ClearTimed();
             _summons.Assist(nullptr);
             Tactics::UpdateFollowFormation(me, owner, _formationSlot, squad->IsStaying());
             return;
         }
 
         Unit* summonTarget = hasSummonPolicy && !_stealthed && !enemies.empty() ? squad->GetPriorityTarget(owner, me, enemies) : nullptr;
+        if (stageFour)
+            UpdateStageFourSummons(*owner, *squad, enemies);
 
         if (IsTank())
             CheckTankAggro(*squad, owner, enemies);
@@ -1405,7 +1512,7 @@ namespace NorthgateAssist
         if (enemies.empty())
         {
             _summons.Assist(nullptr);
-            if (UsesTargetComboPoints(_spec) && !_comboTarget.IsEmpty())
+            if ((UsesTargetComboPoints(_spec) || _spec == AssistSpec::DruidFeral) && !_comboTarget.IsEmpty())
             {
                 _comboTarget.Clear();
                 _classResource = 0;

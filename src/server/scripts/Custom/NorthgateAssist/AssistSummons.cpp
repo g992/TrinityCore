@@ -19,7 +19,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <exception>
+#include <limits>
 #include <map>
+#include <ranges>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -40,6 +43,18 @@ namespace NorthgateAssist
         };
 
         constexpr auto ZonePetBuildBudget = std::chrono::milliseconds(1);
+        constexpr auto ZonePetQueryTimeout = std::chrono::seconds(60);
+        constexpr auto ZonePetIndexTimeout = std::chrono::minutes(2);
+        using ZonePetClock = std::chrono::steady_clock;
+
+        enum class ZonePetIndexState
+        {
+            NotStarted,
+            Querying,
+            Indexing,
+            Ready,
+            Failed
+        };
 
         // Zone IDs and grid IDs occupy separate ranges within a map.
         constexpr uint64 GridLocationOffset = uint64(1) << 32;
@@ -58,13 +73,20 @@ namespace NorthgateAssist
 
         using BeastSpecies = std::unordered_map<PhaseShift const*, ZoneBeast>;
         using BeastBucket = std::unordered_map<uint32, BeastSpecies>;
+        // The world tick builds the index after the map workers have joined their update.
         std::unordered_map<SpawnPhaseKey, PhaseShift, TupleHash> SpawnPhases;
         std::unordered_map<ZoneKey, BeastBucket, TupleHash> ZoneBeasts;
         std::optional<QueryCallback> ZonePetQuery;
         QueryResult ZonePetRows;
-        uint32 ZonePetBuildStarted = 0;
+        ZonePetIndexState ZonePetState = ZonePetIndexState::NotStarted;
+        ZonePetClock::time_point ZonePetBuildStarted;
+        ZonePetClock::time_point ZonePetStageDeadline;
+        ZonePetClock::time_point ZonePetBuildFinished;
+        char const* ZonePetFailure = nullptr;
+        uint64 ZonePetRowsProcessed = 0;
+        uint64 ZonePetRowsTotal = 0;
         size_t ZonePetCandidates = 0;
-        bool ZonePetIndexReady = false;
+        size_t ZonePetBuckets = 0;
         using DefaultPets = std::map<std::pair<uint8, uint8>, uint32>;
         std::atomic<std::shared_ptr<DefaultPets const>> Defaults;
 
@@ -109,17 +131,29 @@ namespace NorthgateAssist
                 std::ranges::equal(left.GetVisibleMapIds(), right.GetVisibleMapIds(), {}, mapId, mapId);
         }
 
+        uint32 GetZonePetTerrain(Player const& player)
+        {
+            return PhasingHandler::GetTerrainMapId(player.GetPhaseShift(), player.GetMapId(), player.GetMap()->GetTerrain(),
+                player.GetPositionX(), player.GetPositionY());
+        }
+
+        BeastBucket const* FindZonePetBucket(Player const& player, uint64 location, uint32 terrain)
+        {
+            auto itr = ZoneBeasts.find({ player.GetMapId(), location, player.GetMap()->GetDifficultyID(), terrain });
+            return itr != ZoneBeasts.end() ? &itr->second : nullptr;
+        }
+
         ZoneBeast PickBeastInBucket(Player const& owner, uint64 location, uint32 terrain, bool allowExotic,
             uint32 previous, ObjectGuid::LowType keep, size_t seed)
         {
-            auto itr = ZoneBeasts.find({ owner.GetMapId(), location, owner.GetMap()->GetDifficultyID(), terrain });
-            if (itr == ZoneBeasts.end())
+            BeastBucket const* bucket = FindZonePetBucket(owner, location, terrain);
+            if (!bucket)
                 return {};
 
             ZoneBeast best{};
             ZoneBeast previousBeast{};
             size_t bestScore = 0;
-            for (auto const& [entry, species] : itr->second)
+            for (auto const& [entry, species] : *bucket)
             {
                 ZoneBeast const* visible = nullptr;
                 for (auto const& [phase, beast] : species)
@@ -154,7 +188,7 @@ namespace NorthgateAssist
         ZoneBeast PickBeast(Player const& owner, uint32 zone, uint32 grid, uint32 terrain, bool allowExotic,
             uint32 previous, ObjectGuid::LowType keep)
         {
-            if (ZonePetIndexReady)
+            if (ZonePetState == ZonePetIndexState::Ready)
             {
                 size_t seed = owner.GetGUID().GetCounter();
                 Trinity::hash_combine(seed, owner.GetMapId());
@@ -236,6 +270,60 @@ namespace NorthgateAssist
                 else
                     beast->second.spawn = std::min(beast->second.spawn, guid);
             }
+        }
+
+        char const* GetZonePetStateName()
+        {
+            switch (ZonePetState)
+            {
+                case ZonePetIndexState::NotStarted: return "not started";
+                case ZonePetIndexState::Querying:   return "querying";
+                case ZonePetIndexState::Indexing:   return "indexing";
+                case ZonePetIndexState::Ready:      return "ready";
+                case ZonePetIndexState::Failed:     return "failed";
+            }
+            return "unknown";
+        }
+
+        int64 GetZonePetElapsedMs()
+        {
+            if (ZonePetState == ZonePetIndexState::NotStarted)
+                return 0;
+
+            auto end = ZonePetState == ZonePetIndexState::Ready || ZonePetState == ZonePetIndexState::Failed
+                ? ZonePetBuildFinished : ZonePetClock::now();
+            return std::chrono::duration_cast<std::chrono::milliseconds>(end - ZonePetBuildStarted).count();
+        }
+
+        void FailZonePetIndex(char const* reason, char const* detail = "")
+        {
+            char const* stage = GetZonePetStateName();
+            ZonePetBuildFinished = ZonePetClock::now();
+            ZonePetBuckets = ZoneBeasts.size();
+            ZonePetFailure = reason;
+            ZonePetState = ZonePetIndexState::Failed;
+            TC_LOG_ERROR("server.worldserver",
+                "NorthgateAssist: hunter pet index failed while {} after {} ms ({} of {} rows, {} candidates, {} buckets): {}{}{}",
+                stage, GetZonePetElapsedMs(), ZonePetRowsProcessed, ZonePetRowsTotal, ZonePetCandidates,
+                ZonePetBuckets, reason, *detail ? ": " : "", detail);
+            ZonePetQuery.reset();
+            ZonePetRows.reset();
+            ZoneBeasts.clear();
+            SpawnPhases.clear();
+        }
+
+        void StartAssistZonePetIndex()
+        {
+            ZonePetBuildStarted = ZonePetClock::now();
+            ZonePetStageDeadline = ZonePetBuildStarted + ZonePetQueryTimeout;
+            ZonePetState = ZonePetIndexState::Querying;
+            // CreatureData omits zone/area and event membership. Read them on a DB worker.
+            ZonePetQuery.emplace(WorldDatabase.AsyncQuery(
+                "SELECT c.guid, c.zoneId, c.areaId FROM creature c "
+                "JOIN creature_template ct ON ct.entry = c.id AND ct.type = 1 "
+                "WHERE NOT EXISTS (SELECT 1 FROM game_event_creature e WHERE e.guid = c.guid)")
+                .WithCallback([](QueryResult result) { ZonePetRows = std::move(result); }));
+            TC_LOG_INFO("server.worldserver", "NorthgateAssist: querying world database for hunter pet spawns");
         }
 
         uint32 GetRangedStrike(uint32 entry)
@@ -340,44 +428,99 @@ namespace NorthgateAssist
         }
     }
 
-    void StartAssistZonePetIndex()
-    {
-        ZonePetBuildStarted = getMSTime();
-        // CreatureData omits zone/area and event membership. Read them on a DB worker.
-        ZonePetQuery.emplace(WorldDatabase.AsyncQuery(
-            "SELECT c.guid, c.zoneId, c.areaId FROM creature c "
-            "JOIN creature_template ct ON ct.entry = c.id AND ct.type = 1 "
-            "WHERE NOT EXISTS (SELECT 1 FROM game_event_creature e WHERE e.guid = c.guid)")
-            .WithCallback([](QueryResult result) { ZonePetRows = std::move(result); }));
-    }
-
     void UpdateAssistZonePetIndex()
     {
-        if (ZonePetIndexReady)
+        if (ZonePetState == ZonePetIndexState::Ready || ZonePetState == ZonePetIndexState::Failed)
             return;
 
-        auto deadline = std::chrono::steady_clock::now() + ZonePetBuildBudget;
-        if (ZonePetQuery)
+        try
         {
-            if (!ZonePetQuery->InvokeIfReady())
+            if (ZonePetState == ZonePetIndexState::NotStarted)
+                StartAssistZonePetIndex();
+
+            if (ZonePetState == ZonePetIndexState::Querying)
+            {
+                // Poll the DB worker's future here so a timeout can also discard its callback.
+                if (!ZonePetQuery->InvokeIfReady())
+                {
+                    if (ZonePetClock::now() >= ZonePetStageDeadline)
+                        FailZonePetIndex("world database query timed out");
+                    return;
+                }
+
+                ZonePetQuery.reset();
+                if (!ZonePetRows)
+                {
+                    // The ad hoc query API returns null for both SQL errors and empty results.
+                    FailZonePetIndex("world database query failed or returned no spawn rows");
+                    return;
+                }
+
+                ZonePetRowsTotal = ZonePetRows->GetRowCount();
+                ZonePetState = ZonePetIndexState::Indexing;
+                ZonePetStageDeadline = ZonePetClock::now() + ZonePetIndexTimeout;
+                TC_LOG_INFO("server.worldserver", "NorthgateAssist: indexing {} hunter pet spawn rows", ZonePetRowsTotal);
+            }
+
+            auto now = ZonePetClock::now();
+            if (now >= ZonePetStageDeadline)
+            {
+                FailZonePetIndex("indexing spawn rows timed out");
                 return;
-            ZonePetQuery.reset();
-        }
+            }
 
-        // Use the world thread for ObjectMgr access, which may change during play.
-        while (ZonePetRows && std::chrono::steady_clock::now() < deadline)
+            // Start the slice after the query handoff and process at least one row per tick.
+            auto sliceDeadline = now + ZonePetBuildBudget;
+            do
+            {
+                IndexZonePetSpawn(ZonePetRows->Fetch());
+                ++ZonePetRowsProcessed;
+                if (!ZonePetRows->NextRow())
+                {
+                    ZonePetRows.reset();
+                    break;
+                }
+            } while (ZonePetClock::now() < sliceDeadline);
+
+            if (ZonePetRows)
+                return;
+
+            if (ZonePetRowsProcessed != ZonePetRowsTotal)
+            {
+                FailZonePetIndex("world database result ended before all spawn rows were read");
+                return;
+            }
+
+            ZonePetBuildFinished = ZonePetClock::now();
+            ZonePetState = ZonePetIndexState::Ready;
+            TC_LOG_INFO("server.worldserver", "NorthgateAssist: indexed {} hunter candidates in {} zone/grid buckets in {} ms ({} rows){}",
+                ZonePetCandidates, ZoneBeasts.size(), GetZonePetElapsedMs(), ZonePetRowsProcessed,
+                ZonePetCandidates ? "" : " (using hunter defaults)");
+        }
+        catch (std::exception const& error)
         {
-            IndexZonePetSpawn(ZonePetRows->Fetch());
-            if (!ZonePetRows->NextRow())
-                ZonePetRows.reset();
+            FailZonePetIndex("exception during pet index build", error.what());
         }
-        if (ZonePetRows)
-            return;
+        catch (...)
+        {
+            FailZonePetIndex("unknown exception during pet index build");
+        }
+    }
 
-        ZonePetIndexReady = true;
-        TC_LOG_INFO("server.loading", "NorthgateAssist: indexed {} hunter candidates in {} zone/grid buckets in {} ms{}",
-            ZonePetCandidates, ZoneBeasts.size(), GetMSTimeDiffToNow(ZonePetBuildStarted),
-            ZonePetCandidates ? "" : " (using hunter defaults)");
+    AssistZonePetIndexStatus GetAssistZonePetIndexStatus(Player const& player)
+    {
+        AssistZonePetIndexStatus status{ GetZonePetStateName(), ZonePetFailure, ZonePetRowsProcessed, ZonePetRowsTotal,
+            ZonePetCandidates, ZonePetState == ZonePetIndexState::Failed ? ZonePetBuckets : ZoneBeasts.size(), GetZonePetElapsedMs() };
+
+        if (uint32 zone = player.GetZoneId())
+        {
+            if (BeastBucket const* bucket = FindZonePetBucket(player, zone, GetZonePetTerrain(player)))
+            {
+                status.zoneEntries = bucket->size();
+                std::ranges::partial_sort_copy(*bucket | std::views::keys, status.sampleEntries);
+            }
+        }
+        return status;
     }
 
     void LoadAssistDefaultPets()
@@ -412,6 +555,12 @@ namespace NorthgateAssist
             (!GetRangedStrike(entry) || sSpellMgr->GetSpellInfo(GetRangedStrike(entry), DIFFICULTY_NONE));
     }
 
+    bool HasAssistSummonProxy()
+    {
+        CreatureTemplate const* proxy = sObjectMgr->GetCreatureTemplate(ASSIST_SUMMON_ENTRY);
+        return proxy && VisibleModel(*proxy) && sObjectMgr->GetScriptName(proxy->ScriptID) == "npc_northgate_assist_summon";
+    }
+
     Creature* AssistSummons::Get(ObjectGuid guid) const
     {
         if (guid.IsEmpty() || !_companion->FindMap())
@@ -437,6 +586,7 @@ namespace NorthgateAssist
     {
         Remove(_pet);
         Remove(_guardian);
+        ClearTimed();
         _petEntry = 0;
         _secondBeastEntry = 0;
         _retryMs = 0;
@@ -451,6 +601,17 @@ namespace NorthgateAssist
         _ownerPhase.reset();
     }
 
+    void AssistSummons::ClearTimed()
+    {
+        if (_timedGuardian)
+            Remove(_guardian);
+        _timedGuardian = false;
+        Remove(_stationary);
+        _pulseSpell = 0;
+        _pulseTimer = 0;
+        _pulseInterval = 0;
+    }
+
     void AssistSummons::Tick(uint32 diff)
     {
         auto tick = [diff](uint32& timer) { timer -= std::min(timer, diff); };
@@ -458,17 +619,17 @@ namespace NorthgateAssist
         tick(_secondRetryMs);
         tick(_petSwingMs);
         tick(_guardianSwingMs);
+        tick(_pulseTimer);
     }
 
-    Creature* AssistSummons::Summon(Player const& owner, uint32 entry, uint32 durationMs)
+    Creature* AssistSummons::Summon(Player const& owner, uint32 entry, uint32 durationMs, Unit* anchor)
     {
         CreatureTemplate const* source = sObjectMgr->GetCreatureTemplate(entry);
-        CreatureTemplate const* proxy = sObjectMgr->GetCreatureTemplate(ASSIST_SUMMON_ENTRY);
-        if (!source || !proxy || !IsAssistSummonSourceAvailable(entry) || !VisibleModel(*proxy) ||
-            sObjectMgr->GetScriptName(proxy->ScriptID) != "npc_northgate_assist_summon")
+        if (!source || !IsAssistSummonSourceAvailable(entry) || !HasAssistSummonProxy())
             return nullptr;
 
-        TempSummon* summon = _companion->SummonCreature(ASSIST_SUMMON_ENTRY, _companion->GetNearPosition(1.5f, 2.4f),
+        Position position = (anchor ? anchor : _companion)->GetNearPosition(1.5f, 2.4f);
+        TempSummon* summon = _companion->SummonCreature(ASSIST_SUMMON_ENTRY, position,
             durationMs ? TEMPSUMMON_TIMED_DESPAWN : TEMPSUMMON_MANUAL_DESPAWN, Milliseconds(durationMs));
         if (!summon)
             return nullptr;
@@ -534,17 +695,17 @@ namespace NorthgateAssist
 
         if (zoneBeast)
         {
-            uint32 terrain = PhasingHandler::GetTerrainMapId(owner.GetPhaseShift(), owner.GetMapId(), owner.GetMap()->GetTerrain(),
-                owner.GetPositionX(), owner.GetPositionY());
+            uint32 terrain = GetZonePetTerrain(owner);
             uint32 grid = Trinity::ComputeGridCoord(owner.GetPositionX(), owner.GetPositionY()).GetId();
             bool zoneChanged = _map != owner.GetMapId() || _zone != zone || _terrain != terrain;
             // Exotic Beasts (53270) is a level-10 Beast Mastery specialization grant.
             bool allowExotic = profile.spec == AssistSpec::HunterBeastMastery && _companion->GetLevel() >= 10;
+            bool indexReady = ZonePetState == ZonePetIndexState::Ready;
             bool eligibilityChanged = zoneChanged || phaseChanged || _allowExotic != allowExotic ||
-                _grid != grid || _zonePetIndexReady != ZonePetIndexReady;
+                _grid != grid || _zonePetIndexReady != indexReady;
             if (eligibilityChanged || !_petEntry)
             {
-                uint32 previous = ZonePetIndexReady ? std::exchange(_previousBeast, 0) : 0;
+                uint32 previous = indexReady ? std::exchange(_previousBeast, 0) : 0;
                 if (!previous && zoneChanged)
                     previous = _petEntry;
                 ZoneBeast choice = PickBeast(owner, zone, grid, terrain, allowExotic, previous, zoneChanged ? 0 : _petSpawn);
@@ -562,7 +723,7 @@ namespace NorthgateAssist
                 _map = owner.GetMapId();
                 _terrain = terrain;
                 _allowExotic = allowExotic;
-                _zonePetIndexReady = ZonePetIndexReady;
+                _zonePetIndexReady = indexReady;
             }
 
             // Beastly Companion uses the secondary slot for a second local beast.
@@ -633,9 +794,69 @@ namespace NorthgateAssist
         {
             Remove(_guardian);
             _guardian = summon->GetGUID();
+            _timedGuardian = true;
             return true;
         }
         return false;
+    }
+
+    bool AssistSummons::SummonStationary(Player const& owner, Unit& anchor, uint32 entry, uint32 durationMs, uint32 pulseSpell,
+        uint32 firstPulseMs, uint32 intervalMs)
+    {
+        if (!owner.IsAlive() || !_companion->IsInMap(&owner) || !_companion->IsWithinDistInMap(&anchor, LEASH) ||
+            !_companion->InSamePhase(&anchor) || !_companion->IsWithinLOSInMap(&anchor))
+            return false;
+
+        if (Creature* summon = Summon(owner, entry, durationMs, &anchor))
+        {
+            Remove(_stationary);
+            _stationary = summon->GetGUID();
+            _pulseSpell = pulseSpell;
+            _pulseTimer = firstPulseMs;
+            _pulseInterval = intervalMs;
+            return true;
+        }
+        return false;
+    }
+
+    void AssistSummons::ValidateTimed(Player const& owner)
+    {
+        auto validate = [&](ObjectGuid& guid)
+        {
+            if (Creature* summon = Get(guid); !summon || !summon->IsAlive() || !owner.IsAlive() ||
+                !SamePhase(summon->GetPhaseShift(), owner.GetPhaseShift()) || !_companion->IsWithinDistInMap(summon, LEASH))
+                Remove(guid);
+        };
+        if (_timedGuardian)
+            validate(_guardian);
+        if (!_stationary.IsEmpty())
+            validate(_stationary);
+    }
+
+    bool AssistSummons::HasGuardian() const
+    {
+        Creature* summon = Get(_guardian);
+        return summon && summon->IsAlive();
+    }
+
+    bool AssistSummons::HasPulse(uint32 spellId) const
+    {
+        Creature* summon = spellId == _pulseSpell ? Get(_stationary) : nullptr;
+        return summon && summon->IsAlive();
+    }
+
+    std::optional<AssistSummonPulse> AssistSummons::TakePulse()
+    {
+        if (_pulseTimer || _stationary.IsEmpty())
+            return std::nullopt;
+        Creature* summon = Get(_stationary);
+        if (!summon || !summon->IsAlive())
+            return std::nullopt;
+        if (!_pulseInterval)
+            _pulseTimer = std::numeric_limits<uint32>::max(); // One-shot utility totem.
+        else
+            _pulseTimer = _pulseInterval;
+        return AssistSummonPulse{ summon, _pulseSpell };
     }
 
     void AssistSummons::SetDamage(float petSwing, float guardianSwing)

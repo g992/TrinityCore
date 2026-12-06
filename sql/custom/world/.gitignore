@@ -3,4 +3,5 @@
 !northgate_assist_passive.sql
 !northgate_assist_stage2.sql
 !northgate_assist_stage3.sql
+!northgate_assist_stage4.sql
 !northgate_fixes_bugfix.sql

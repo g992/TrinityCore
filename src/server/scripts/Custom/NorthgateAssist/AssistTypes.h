@@ -61,9 +61,26 @@ namespace NorthgateAssist
         DeathKnightBlood   = 22,
         DeathKnightFrost   = 23,
         DeathKnightUnholy  = 24,
+        ShamanElemental        = 25,
+        ShamanEnhancement      = 26,
+        ShamanRestoration      = 27,
+        MonkBrewmaster         = 28,
+        MonkMistweaver         = 29,
+        MonkWindwalker         = 30,
+        DemonHunterHavoc       = 31,
+        DemonHunterVengeance   = 32,
+        DemonHunterDevourer    = 33,
+        DruidBalance           = 34,
+        DruidGuardian          = 35,
+        DruidRestoration       = 36,
 
         Count
     };
+
+    constexpr bool UsesStageFourCombat(AssistSpec spec)
+    {
+        return spec == AssistSpec::DruidFeral || spec >= AssistSpec::ShamanElemental;
+    }
 
     enum class AssistSpellKind : uint8
     {
@@ -133,7 +150,9 @@ namespace NorthgateAssist
     enum class AssistFormPolicy : uint8
     {
         None,
-        Cat
+        Cat,
+        Bear,
+        Moonkin
     };
 
     struct AssistPassiveModifiers
@@ -190,6 +209,7 @@ namespace NorthgateAssist
     AssistSpecProfile const& GetSpecProfile(AssistSpec spec);
     std::vector<AssistSpecProfile> const& GetAllSpecProfiles();
     char const* GetSpecProfileIssue(AssistSpecProfile const& profile);
+    char const* GetStageFourProfileIssue(AssistSpecProfile const& profile);
     void LoadAssistRotations();
     void LoadAssistPassives();
     AssistPassiveModifiers GetAssistPassives(AssistSpec spec, uint8 level);

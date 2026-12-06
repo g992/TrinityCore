@@ -321,7 +321,8 @@ namespace NorthgateAssist
                     },
                     {
                         { 5221, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.9f, false, 5, {}, 5 }
-                    }
+                    },
+                    true
                 },
                 {
                     AssistSpec::WarriorArms, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 8,
@@ -664,6 +665,259 @@ namespace NorthgateAssist
                     },
                     { { 316239, K::DamageSingle, 0, 0.0f, 5.0f } },
                     true, 26125, 15, 0.20f, 35, 46584
+                },
+                {
+                    AssistSpec::ShamanElemental, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 26,
+                    "ele", "Шаман Стихии (РДД)",
+                    25.0f, 0.92f, 7, 0, 0.0f,
+                    ChrSpecialization::ShamanElemental, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 108271, K::Defensive, 90000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Astral Shift
+                        { 57994, K::Interrupt, 12000, 0.0f, 30.0f, 100.0f, 1, 1.0f }, // Wind Shear
+                        { 1219480, K::Cooldown, 180000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Ascendance
+                        { 192058, K::Cooldown, 60000, 0.0f, 30.0f, 100.0f, 1, 1.0f }, // Capacitor Totem
+                        { 188389, K::DamageSingle, 6000, 0.0f, 40.0f, 100.0f, 1, 0.75f }, // Flame Shock
+                        { 61882, K::DamageAoe, 11000, 0.0f, 35.0f, 100.0f, 1, 1.0f }, // Earthquake
+                        { 8042, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.4f }, // Earth Shock
+                        { 51505, K::DamageSingle, 8000, 0.0f, 40.0f, 100.0f, 1, 1.2f }, // Lava Burst
+                        { 188443, K::DamageAoe, 0, 0.0f, 40.0f, 100.0f, 1, 0.78f }, // Chain Lightning
+                        { 188196, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Lightning Bolt
+                    },
+                    { { 188196, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f, false, 1, {}, 1 } },
+                    true
+                },
+                {
+                    AssistSpec::ShamanEnhancement, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 27,
+                    "enh", "Шаман Совершенствование (Мили-ДД)",
+                    3.5f, 0.99f, 7, 0, 0.0f,
+                    ChrSpecialization::ShamanEnhancement, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 73899, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.85f }, // Primal Strike
+                        { 108271, K::Defensive, 90000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Astral Shift
+                        { 57994, K::Interrupt, 12000, 0.0f, 30.0f, 100.0f, 1, 1.0f }, // Wind Shear
+                        { 444995, K::Cooldown, 60000, 0.0f, 12.0f, 100.0f, 1, 1.0f }, // Surging Totem
+                        { 51533, K::Cooldown, 90000, 0.0f, 15.0f, 100.0f, 1, 1.0f }, // Feral Spirit
+                        { 188443, K::DamageAoe, 0, 0.0f, 25.0f, 100.0f, 1, 0.8f }, // Maelstrom Chain Lightning
+                        { 188196, K::DamageSingle, 0, 0.0f, 25.0f, 100.0f, 1, 1.3f }, // Maelstrom Lightning Bolt
+                        { 187874, K::DamageAoe, 6000, 0.0f, 8.0f, 100.0f, 1, 0.95f }, // Crash Lightning
+                        { 60103, K::DamageSingle, 8000, 0.0f, 5.0f, 100.0f, 1, 1.2f }, // Lava Lash
+                        { 17364, K::DamageSingle, 7000, 0.0f, 5.0f, 100.0f, 1, 1.2f }, // Stormstrike
+                        { 188389, K::DamageSingle, 6000, 0.0f, 25.0f, 100.0f, 1, 0.7f }, // Flame Shock
+                    },
+                    { { 188389, K::DamageSingle, 6000, 0.0f, 25.0f, 100.0f, 1, 0.7f, false, 5, {}, 3 } },
+                    true
+                },
+                {
+                    AssistSpec::ShamanRestoration, AssistRole::Healer, CREATURE_ENTRY_BASE + 28,
+                    "sha_resto", "Шаман Исцеление (Хил)",
+                    23.0f, 0.9f, 7, 0, 0.0f,
+                    ChrSpecialization::ShamanRestoration, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 11642, K::HealDirect, 0, 0.0f, 35.0f, 85.0f, 1, 0.70f }, // Starter NPC heal
+                        { 108271, K::Defensive, 90000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Astral Shift
+                        { 8004, K::HealEmergency, 3000, 0.0f, 40.0f, 100.0f, 1, 1.35f }, // Healing Surge emergency
+                        { 77130, K::Dispel, 8000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Purify Spirit
+                        { 108280, K::HealAoe, 180000, 0.0f, 35.0f, 100.0f, 1, 1.0f }, // Healing Tide Totem
+                        { 1064, K::HealAoe, 5000, 0.0f, 35.0f, 100.0f, 1, 0.57f }, // Chain Heal
+                        { 5394, K::HealHot, 30000, 0.0f, 30.0f, 100.0f, 1, 0.6f }, // Healing Stream Totem
+                        { 61295, K::HealHot, 6000, 0.0f, 40.0f, 100.0f, 1, 0.67f }, // Riptide
+                        { 77472, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Healing Wave
+                        { 8004, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 0.91f }, // Healing Surge
+                        { 2008, K::Resurrect, 10000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Ancestral Spirit
+                        { 188389, K::DamageSingle, 6000, 0.0f, 40.0f, 100.0f, 1, 0.65f }, // Flame Shock
+                        { 188196, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Lightning Bolt
+                    },
+                    { { 8004, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 0.91f, false, 5, {}, 4 }, { 188196, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f, false, 1, {}, 1 } },
+                    true
+                },
+                {
+                    AssistSpec::MonkBrewmaster, AssistRole::Tank, CREATURE_ENTRY_BASE + 29,
+                    "brew", "Монах Хмелевар (Танк)",
+                    3.5f, 1.37f, 10, 0, 0.0f,
+                    ChrSpecialization::MonkBrewmaster, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 243435, K::Defensive, 180000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Fortifying Brew
+                        { 119582, K::Defensive, 15000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Purifying Brew
+                        { 322507, K::Defensive, 45000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Celestial Brew
+                        { 116189, K::Taunt, 8000, 0.0f, 30.0f, 100.0f, 1, 1.0f }, // Provoke
+                        { 116705, K::Interrupt, 15000, 0.0f, 5.0f, 100.0f, 1, 1.0f }, // Spear Hand Strike
+                        { 132578, K::Cooldown, 180000, 0.0f, 12.0f, 100.0f, 1, 1.0f }, // Invoke Niuzao
+                        { 121253, K::DamageAoe, 8000, 0.0f, 8.0f, 100.0f, 1, 1.15f }, // Keg Smash on packs
+                        { 121253, K::DamageSingle, 8000, 0.0f, 8.0f, 100.0f, 1, 1.15f }, // Keg Smash
+                        { 115181, K::DamageAoe, 15000, 0.0f, 9.0f, 100.0f, 1, 0.85f }, // Breath of Fire
+                        { 205523, K::DamageSingle, 4000, 0.0f, 5.0f, 100.0f, 1, 1.1f }, // Blackout Kick
+                        { 100780, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.9f }, // Tiger Palm
+                    },
+                    { { 100780, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.9f, false, 1, {}, 1 } },
+                    true
+                },
+                {
+                    AssistSpec::MonkMistweaver, AssistRole::Healer, CREATURE_ENTRY_BASE + 30,
+                    "mist", "Монах Ткач туманов (Хил)",
+                    4.0f, 0.93f, 10, 0, 0.0f,
+                    ChrSpecialization::MonkMistweaver, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 11642, K::HealDirect, 0, 0.0f, 35.0f, 85.0f, 1, 0.70f }, // Starter NPC heal
+                        { 243435, K::Defensive, 180000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Fortifying Brew
+                        { 116670, K::HealEmergency, 3000, 0.0f, 40.0f, 100.0f, 1, 1.32f }, // Vivify emergency
+                        { 115450, K::Dispel, 8000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Detox
+                        { 115310, K::HealAoe, 180000, 0.0f, 40.0f, 100.0f, 1, 0.9f }, // Revival
+                        { 322118, K::HealAoe, 120000, 0.0f, 35.0f, 100.0f, 1, 1.0f }, // Invoke Yulon
+                        { 124682, K::HealHot, 5000, 0.0f, 40.0f, 100.0f, 1, 0.98f }, // Enveloping Mist
+                        { 119611, K::HealHot, 8000, 0.0f, 40.0f, 100.0f, 1, 0.75f }, // Renewing Mist aura
+                        { 116670, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Vivify
+                        { 115178, K::Resurrect, 10000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Resuscitate
+                        { 107428, K::DamageSingle, 10000, 0.0f, 5.0f, 100.0f, 1, 1.2f }, // Rising Sun Kick
+                        { 100780, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.95f }, // Tiger Palm
+                    },
+                    { { 116670, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f, false, 5, {}, 4 }, { 100780, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.95f, false, 1, {}, 1 } },
+                    true
+                },
+                {
+                    AssistSpec::MonkWindwalker, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 31,
+                    "ww", "Монах Танцующий с ветром (Мили-ДД)",
+                    3.5f, 0.96f, 10, 0, 0.0f,
+                    ChrSpecialization::MonkWindwalker, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 243435, K::Defensive, 180000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Fortifying Brew
+                        { 116705, K::Interrupt, 15000, 0.0f, 5.0f, 100.0f, 1, 1.0f }, // Spear Hand Strike
+                        { 123904, K::Cooldown, 120000, 0.0f, 15.0f, 100.0f, 1, 1.0f }, // Invoke Xuen
+                        { 1249625, K::Cooldown, 90000, 0.0f, 10.0f, 100.0f, 1, 1.0f }, // Zenith
+                        { 113656, K::DamageAoe, 24000, 0.0f, 8.0f, 100.0f, 1, 1.3f }, // Fists of Fury on packs
+                        { 113656, K::DamageSingle, 24000, 0.0f, 8.0f, 100.0f, 1, 1.3f }, // Fists of Fury
+                        { 101546, K::DamageAoe, 0, 0.0f, 8.0f, 100.0f, 1, 0.85f }, // Spinning Crane Kick
+                        { 107428, K::DamageSingle, 10000, 0.0f, 5.0f, 100.0f, 1, 1.32f }, // Rising Sun Kick
+                        { 100784, K::DamageSingle, 3000, 0.0f, 5.0f, 100.0f, 1, 1.05f }, // Blackout Kick
+                        { 100780, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.92f }, // Tiger Palm
+                    },
+                    { { 100784, K::DamageSingle, 3000, 0.0f, 5.0f, 100.0f, 1, 1.05f, false, 5, {}, 3 }, { 100780, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.92f, false, 1, {}, 1 } },
+                    true
+                },
+                {
+                    AssistSpec::DemonHunterHavoc, AssistRole::MeleeDps, CREATURE_ENTRY_BASE + 32,
+                    "havoc", "Охотник на демонов Истребление (Мили-ДД)",
+                    3.5f, 0.97f, 12, 0, 0.0f,
+                    ChrSpecialization::DemonHunterHavoc, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 198589, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Blur
+                        { 183752, K::Interrupt, 15000, 0.0f, 10.0f, 100.0f, 1, 1.0f }, // Disrupt
+                        { 191427, K::Cooldown, 180000, 0.0f, 20.0f, 100.0f, 1, 1.0f }, // Metamorphosis
+                        { 198013, K::DamageAoe, 30000, 0.0f, 14.0f, 100.0f, 1, 1.45f }, // Eye Beam on packs
+                        { 198013, K::DamageSingle, 30000, 0.0f, 14.0f, 100.0f, 1, 1.45f }, // Eye Beam
+                        { 188499, K::DamageAoe, 9000, 0.0f, 8.0f, 100.0f, 1, 1.15f }, // Blade Dance
+                        { 188499, K::DamageSingle, 9000, 0.0f, 8.0f, 100.0f, 1, 1.15f }, // Blade Dance
+                        { 162794, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.45f }, // Chaos Strike
+                        { 162243, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.0f }, // Demons Bite
+                        { 185123, K::DamageSingle, 9000, 0.0f, 30.0f, 100.0f, 1, 0.65f }, // Throw Glaive
+                    },
+                    { { 185123, K::DamageSingle, 9000, 0.0f, 30.0f, 100.0f, 1, 0.65f, false, 35, {}, 12 } },
+                    true
+                },
+                {
+                    AssistSpec::DemonHunterVengeance, AssistRole::Tank, CREATURE_ENTRY_BASE + 33,
+                    "venge", "Охотник на демонов Месть (Танк)",
+                    3.5f, 1.35f, 12, 0, 0.0f,
+                    ChrSpecialization::DemonHunterVengeance, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 189110, K::GapCloser, 20000, 8.0f, 25.0f, 100.0f, 1, 0.70f }, // Infernal Strike
+                        { 187827, K::Defensive, 180000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Metamorphosis
+                        { 203720, K::Defensive, 12000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Demon Spikes
+                        { 185245, K::Taunt, 8000, 0.0f, 30.0f, 100.0f, 1, 1.0f }, // Torment
+                        { 183752, K::Interrupt, 15000, 0.0f, 10.0f, 100.0f, 1, 1.0f }, // Disrupt
+                        { 204021, K::DamageSingle, 60000, 0.0f, 20.0f, 100.0f, 1, 0.8f }, // Fiery Brand
+                        { 212084, K::DamageAoe, 45000, 0.0f, 14.0f, 100.0f, 1, 1.4f }, // Fel Devastation on packs
+                        { 212084, K::DamageSingle, 45000, 0.0f, 14.0f, 100.0f, 1, 1.4f }, // Fel Devastation
+                        { 204596, K::DamageAoe, 22000, 0.0f, 25.0f, 100.0f, 1, 0.86f }, // Sigil of Flame
+                        { 228477, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.35f }, // Soul Cleave
+                        { 263642, K::DamageSingle, 4000, 0.0f, 5.0f, 100.0f, 1, 1.23f }, // Fracture
+                        { 203782, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.93f }, // Shear
+                    },
+                    { { 203782, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 0.93f, false, 10, {}, 10 } },
+                    true
+                },
+                {
+                    AssistSpec::DemonHunterDevourer, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 34,
+                    "devourer", "Охотник на демонов Пожиратель (РДД)",
+                    22.0f, 0.95f, 12, 0, 0.0f,
+                    ChrSpecialization::DemonHunterDevourer, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 198589, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Blur
+                        { 183752, K::Interrupt, 15000, 0.0f, 10.0f, 100.0f, 1, 1.0f }, // Disrupt
+                        { 1217605, K::Cooldown, 0, 0.0f, 32.0f, 100.0f, 1, 1.0f }, // Void Metamorphosis
+                        { 1221162, K::DamageAoe, 0, 0.0f, 30.0f, 100.0f, 1, 1.45f }, // Collapsing Star impact
+                        { 1221162, K::DamageSingle, 0, 0.0f, 30.0f, 100.0f, 1, 1.45f }, // Collapsing Star impact
+                        { 473728, K::DamageAoe, 16000, 0.0f, 24.0f, 100.0f, 1, 1.26f }, // Void Ray on packs
+                        { 473728, K::DamageSingle, 16000, 0.0f, 24.0f, 100.0f, 1, 1.26f }, // Void Ray
+                        { 1239127, K::DamageAoe, 12000, 0.0f, 8.0f, 100.0f, 1, 1.25f }, // Hungering Slash impact
+                        { 1226019, K::DamageSingle, 6000, 0.0f, 30.0f, 100.0f, 1, 1.28f }, // Reap
+                        { 473662, K::DamageSingle, 0, 0.0f, 32.0f, 100.0f, 1, 0.98f }, // Consume
+                    },
+                    { { 473662, K::DamageSingle, 0, 0.0f, 32.0f, 100.0f, 1, 0.98f, false, 10, {}, 10 } },
+                    true
+                },
+                {
+                    AssistSpec::DruidBalance, AssistRole::RangedDps, CREATURE_ENTRY_BASE + 35,
+                    "balance", "Друид Баланс (РДД)",
+                    26.0f, 0.92f, 11, 0, 0.0f,
+                    ChrSpecialization::DruidBalance, AssistPetPolicy::None, AssistFormPolicy::Moonkin,
+                    {
+                        { 22812, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Barkskin
+                        { 194223, K::Cooldown, 120000, 0.0f, 35.0f, 100.0f, 1, 1.0f }, // Celestial Alignment
+                        { 8921, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.67f }, // Moonfire
+                        { 93402, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.66f }, // Sunfire
+                        { 191034, K::DamageAoe, 11000, 0.0f, 35.0f, 100.0f, 1, 1.05f }, // Starfall
+                        { 78674, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.46f }, // Starsurge
+                        { 194153, K::DamageAoe, 0, 0.0f, 40.0f, 100.0f, 1, 0.84f }, // Starfire cleave
+                        { 194153, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.96f }, // Starfire
+                        { 190984, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Wrath Balance
+                        { 5176, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Wrath
+                    },
+                    { { 5176, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f, false, 1, {}, 1 } },
+                    true
+                },
+                {
+                    AssistSpec::DruidGuardian, AssistRole::Tank, CREATURE_ENTRY_BASE + 36,
+                    "guardian", "Друид Страж (Танк)",
+                    3.5f, 1.38f, 11, 0, 0.0f,
+                    ChrSpecialization::DruidGuardian, AssistPetPolicy::None, AssistFormPolicy::Bear,
+                    {
+                        { 22812, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Barkskin
+                        { 22842, K::Defensive, 30000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Frenzied Regeneration
+                        { 192081, K::Defensive, 4000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Ironfur
+                        { 6795, K::Taunt, 8000, 0.0f, 30.0f, 100.0f, 1, 1.0f }, // Growl
+                        { 106839, K::Interrupt, 15000, 0.0f, 13.0f, 100.0f, 1, 1.0f }, // Skull Bash
+                        { 204066, K::DamageAoe, 60000, 0.0f, 12.0f, 100.0f, 1, 1.0f }, // Lunar Beam
+                        { 77758, K::DamageAoe, 6000, 0.0f, 8.0f, 100.0f, 1, 0.93f }, // Thrash on packs
+                        { 33917, K::DamageSingle, 5000, 0.0f, 5.0f, 100.0f, 1, 1.25f }, // Mangle
+                        { 6807, K::DamageSingle, 0, 0.0f, 5.0f, 100.0f, 1, 1.2f }, // Maul
+                        { 77758, K::DamageSingle, 6000, 0.0f, 8.0f, 100.0f, 1, 0.88f }, // Thrash
+                        { 8921, K::DamageSingle, 0, 0.0f, 30.0f, 100.0f, 1, 0.61f }, // Moonfire
+                    },
+                    { { 8921, K::DamageSingle, 0, 0.0f, 30.0f, 100.0f, 1, 0.61f, false, 5, {}, 2 } },
+                    true
+                },
+                {
+                    AssistSpec::DruidRestoration, AssistRole::Healer, CREATURE_ENTRY_BASE + 37,
+                    "dru_resto", "Друид Исцеление (Хил)",
+                    25.0f, 0.93f, 11, 0, 0.0f,
+                    ChrSpecialization::DruidRestoration, AssistPetPolicy::None, AssistFormPolicy::None,
+                    {
+                        { 11642, K::HealDirect, 0, 0.0f, 35.0f, 85.0f, 1, 0.70f }, // Starter NPC heal
+                        { 22812, K::Defensive, 60000, 0.0f, 0.0f, 100.0f, 1, 1.0f }, // Barkskin
+                        { 102342, K::Buff, 90000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Ironbark
+                        { 18562, K::HealEmergency, 15000, 0.0f, 40.0f, 100.0f, 1, 1.5f }, // Swiftmend
+                        { 8936, K::HealEmergency, 2000, 0.0f, 40.0f, 100.0f, 1, 1.2f }, // Regrowth emergency
+                        { 88423, K::Dispel, 8000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Natures Cure
+                        { 48438, K::HealAoe, 10000, 0.0f, 35.0f, 100.0f, 1, 0.85f }, // Wild Growth
+                        { 33763, K::HealHot, 0, 0.0f, 40.0f, 100.0f, 1, 0.72f }, // Lifebloom
+                        { 774, K::HealHot, 0, 0.0f, 40.0f, 100.0f, 1, 0.78f }, // Rejuvenation
+                        { 8936, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Regrowth
+                        { 50769, K::Resurrect, 10000, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Revive
+                        { 8921, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 0.7f }, // Moonfire
+                        { 5176, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f }, // Wrath
+                    },
+                    { { 8936, K::HealDirect, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f, false, 5, {}, 3 }, { 5176, K::DamageSingle, 0, 0.0f, 40.0f, 100.0f, 1, 1.0f, false, 1, {}, 1 } },
+                    true
                 }
             };
             return profiles;
@@ -728,6 +982,10 @@ namespace NorthgateAssist
         for (AssistSpellDef const& spell : profile.starterSpells)
             if (!sSpellMgr->GetSpellInfo(spell.spellId, DIFFICULTY_NONE))
                 return "missing starter spell";
+
+        if (UsesStageFourCombat(profile.spec))
+            if (char const* issue = GetStageFourProfileIssue(profile))
+                return issue;
 
         if (profile.dataBacked)
         {

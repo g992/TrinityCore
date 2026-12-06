@@ -6,12 +6,14 @@
 #include "AssistManager.h"
 #include "AssistPairing.h"
 #include "AssistSquad.h"
+#include "AssistSummons.h"
 #include "AssistTypes.h"
 #include "Chat.h"
 #include "ChatCommand.h"
 #include "Creature.h"
 #include "ThreatManager.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "RBAC.h"
 #include "ScriptMgr.h"
@@ -34,11 +36,6 @@ namespace
         void OnConfigLoad(bool /*reload*/) override
         {
             AssistManager::Instance().LoadConfig();
-        }
-
-        void OnStartup() override
-        {
-            StartAssistZonePetIndex();
         }
 
         void OnUpdate(uint32 diff) override
@@ -101,10 +98,10 @@ namespace
     public:
         northgate_assist_unitscript() : UnitScript("northgate_assist_unitscript") { }
 
-        void ModifySpellDamageTaken(Unit* /*target*/, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override
+        void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override
         {
             if (AssistBotAI* ai = GetAssistAI(attacker))
-                ai->ResolveSpellDamage(spellInfo, damage);
+                ai->ResolveSpellDamage(target, spellInfo, damage);
         }
 
         void ModifyPeriodicDamageAurasTick(Unit* /*target*/, Unit* attacker, uint32& damage) override
@@ -132,7 +129,7 @@ namespace
                 damage = static_cast<uint32>(std::clamp<double>(damage * static_cast<double>(modifier), 1.0, std::numeric_limits<uint32>::max()));
 
             // Tank stance: every point of tank damage is worth 4x threat.
-            if (ai->IsTank() && victim && victim->CanHaveThreatList())
+            if (ai->IsTank() && victim && attacker != victim && victim->CanHaveThreatList())
                 victim->GetThreatManager().AddThreat(attacker, static_cast<float>(damage) * 3.0f, nullptr, true, true);
         }
     };
@@ -166,6 +163,7 @@ namespace
                 { "follow",  HandleAssistFollow,  rbac::RBAC_PERM_COMMAND_HELP, Console::No },
                 { "stay",    HandleAssistStay,    rbac::RBAC_PERM_COMMAND_HELP, Console::No },
                 { "status",  HandleAssistStatus,  rbac::RBAC_PERM_COMMAND_HELP, Console::No },
+                { "petindex", HandleAssistPetIndex, rbac::RBAC_ROLE_GAMEMASTER, Console::No },
                 { "swap",    HandleAssistSwap,    rbac::RBAC_PERM_COMMAND_HELP, Console::No },
                 { "auto",    HandleAssistAuto,    rbac::RBAC_PERM_COMMAND_HELP, Console::No },
                 { "specs",   HandleAssistSpecs,   rbac::RBAC_PERM_COMMAND_HELP, Console::No },
@@ -385,6 +383,28 @@ namespace
             bool nextStay = !squad->IsStaying();
             squad->SetStaying(nextStay);
             handler->SendSysMessage(nextStay ? "Ассистенты удерживают текущую позицию." : "Ассистенты снова следуют за вами.");
+            return true;
+        }
+
+        static bool HandleAssistPetIndex(ChatHandler* handler)
+        {
+            Player const* player = handler->GetPlayer();
+            if (!player)
+                return false;
+
+            AssistZonePetIndexStatus status = GetAssistZonePetIndexStatus(*player);
+            handler->PSendSysMessage("NorthgateAssist pet index: %s | rows %llu/%llu | candidates %zu | buckets %zu | elapsed %lld ms",
+                status.state, status.rows, status.totalRows, status.candidates, status.buckets, status.elapsedMs);
+            if (status.failure)
+                handler->PSendSysMessage("Failure: %s", status.failure);
+
+            handler->PSendSysMessage("Zone %u: %zu distinct candidate entries for this map, difficulty and terrain",
+                player->GetZoneId(), status.zoneEntries);
+            for (uint32 entry : status.sampleEntries)
+                if (entry)
+                    if (CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(entry))
+                        handler->PSendSysMessage(" - %s (%u)", creature->Name.c_str(), entry);
+
             return true;
         }
 

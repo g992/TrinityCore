@@ -3,6 +3,7 @@
 
 #include "AssistTypes.h"
 #include "PhaseShift.h"
+#include <array>
 
 class Creature;
 class Player;
@@ -12,10 +13,30 @@ namespace NorthgateAssist
 {
     constexpr uint32 ASSIST_SUMMON_ENTRY = 950025;
 
-    void StartAssistZonePetIndex();
+    struct AssistZonePetIndexStatus
+    {
+        char const* state;
+        char const* failure;
+        uint64 rows;
+        uint64 totalRows;
+        size_t candidates;
+        size_t buckets;
+        int64 elapsedMs;
+        size_t zoneEntries = 0;
+        std::array<uint32, 5> sampleEntries{};
+    };
+
     void UpdateAssistZonePetIndex();
+    AssistZonePetIndexStatus GetAssistZonePetIndexStatus(Player const& player);
     void LoadAssistDefaultPets();
     bool IsAssistSummonSourceAvailable(uint32 entry);
+    bool HasAssistSummonProxy();
+
+    struct AssistSummonPulse
+    {
+        Creature* source;
+        uint32 spellId;
+    };
 
     class AssistSummons
     {
@@ -29,18 +50,30 @@ namespace NorthgateAssist
         void Assist(Unit* target);
         bool CommandAttack(Unit* target);
         bool SummonGuardian(Player const& owner, uint32 entry, uint32 durationMs);
+        bool SummonStationary(Player const& owner, Unit& anchor, uint32 entry, uint32 durationMs, uint32 pulseSpell,
+            uint32 firstPulseMs, uint32 intervalMs);
+        std::optional<AssistSummonPulse> TakePulse();
+        void ClearTimed();
+        void ValidateTimed(Player const& owner);
+        bool HasGuardian() const;
+        bool HasPulse(uint32 spellId) const;
         void SetDamage(float petSwing, float guardianSwing);
         void Clear();
 
     private:
         Creature* Get(ObjectGuid guid) const;
-        Creature* Summon(Player const& owner, uint32 entry, uint32 durationMs);
+        Creature* Summon(Player const& owner, uint32 entry, uint32 durationMs, Unit* anchor = nullptr);
         void Remove(ObjectGuid& guid);
         void MaintainPet(Player const& owner, ObjectGuid& guid, uint32 entry, uint32& retryMs);
 
         Creature* _companion;
         ObjectGuid _pet;
         ObjectGuid _guardian;
+        ObjectGuid _stationary;
+        uint32 _pulseSpell = 0;
+        uint32 _pulseTimer = 0;
+        uint32 _pulseInterval = 0;
+        bool _timedGuardian = false;
         uint32 _petEntry = 0;
         uint32 _previousBeast = 0;
         uint32 _secondBeastEntry = 0;

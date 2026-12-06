@@ -16,6 +16,7 @@
 class Player;
 class SpellInfo;
 class Unit;
+struct CastSpellExtraArgs;
 
 namespace NorthgateAssist
 {
@@ -40,6 +41,7 @@ namespace NorthgateAssist
 
         bool IsOnGcd() const { return _gcdTimer > 0; }
         bool IsStealthed() const { return _stealthed; }
+        bool WantsCloseRange(uint32 enemyCount) const;
 
         bool CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad, uint32 enemyCount);
 
@@ -47,7 +49,7 @@ namespace NorthgateAssist
         uint32 ComputeBasePower() const { return static_cast<uint32>(_abilityDamage); }
 
         // Damage/heal override hooks (called from the module's UnitScript)
-        void ResolveSpellDamage(SpellInfo const* spellInfo, int32& damage) const;
+        void ResolveSpellDamage(Unit const* victim, SpellInfo const* spellInfo, int32& damage) const;
         void ResolvePeriodicDamage(uint32& damage) const;
         void ResolveHeal(Unit const* receiver, uint32& gain) const;
         AssistPassiveModifiers GetPassiveModifiers() const;
@@ -81,6 +83,23 @@ namespace NorthgateAssist
         void SpendClassResource(uint32 spellId);
         uint8 GetRuneCost(uint32 spellId) const;
 
+        void ResetStageFour();
+        void TickStageFour(uint32 diff);
+        void MaintainForm(bool inCombat, bool ownerHidden);
+        void SetFormEquipment(bool hidden);
+        bool CanUseStageFourResource(uint32 spellId, Unit const* target);
+        void OnStageFourCast(uint32 spellId);
+        void OnStageFourHit(Unit const* target, uint32 spellId);
+        uint32 StageFourVariant(uint32 spellId) const;
+        void PrepareStageFourCast(AssistSpellDef const& def, SpellInfo const* spell, Unit* target,
+            CastSpellExtraArgs& args, uint32 damage, uint32 heal, uint32 castTime);
+        void CancelStageFourCast(uint32 spellId);
+        void ResolveStageFourDamage(Unit const* victim, uint32 spellId, int32& damage) const;
+        std::optional<bool> TryStageFourSpecial(AssistSpellDef const& def, SpellInfo const* spell, Unit* target);
+        void UpdateStageFourSummons(Player& owner, AssistSquad& squad, std::vector<Unit*> const& enemies);
+        void DeferStagger(Unit const* attacker, uint32& damage, DamageEffectType type, SpellInfo const* spell);
+        float StageFourDamageFactor(uint32 spellId) const;
+
         void PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee);
         bool TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal);
         void ApplyLevelAppearance(uint8 level);
@@ -105,6 +124,9 @@ namespace NorthgateAssist
         bool _stealthed = false;
         bool _scripted = false;         // true while the module itself deals damage/heal (skip overrides)
         uint8 _appearanceLevel = 0;
+        bool _formEquipmentHidden = false;
+        uint32 _formSpell = 0;
+        std::array<uint32, 3> _outfitItems{};
 
         // Pending real cast: its hits are replaced by these balanced amounts
         uint32 _pendingSpellId = 0;
@@ -134,6 +156,38 @@ namespace NorthgateAssist
         uint32 _classAction = 0;
         uint32 _classAuraTimer = 0;
         ObjectGuid _beaconTarget;
+
+        struct StageFourImpact
+        {
+            uint32 spell = 0;
+            uint32 start = 0;
+            uint32 duration = 0;
+            uint32 amount = 0;
+            uint8 hitsPerTarget = 0;
+            uint8 targetLimit = 0;
+            ObjectGuid target; // Empty for an area action.
+            std::array<std::pair<ObjectGuid, uint8>, 5> victims{};
+        };
+        mutable std::array<StageFourImpact, 8> _stageFourImpacts{};
+        uint32 _stageFourAction = 0;
+        uint8 _stageFourImpactSlot = 0;
+        uint8 _nextStageFourImpact = 0;
+        uint32 _stageFourPowerTimer = 0;
+        int32 _energy = 100;
+        int32 _mana = 1000; // Tenths of a percent of the healer's pool.
+        uint8 _souls = 0;
+        uint8 _starSouls = 0;
+        uint8 _eclipseCasts = 0;
+        bool _lunarEclipseNext = true;
+        bool _lavaSurge = false;
+        uint32 _lastMonkAttack = 0;
+        uint32 _staggerTimer = 0;
+        ObjectGuid _staggerAttacker;
+        std::array<uint32, 10> _stagger{};
+        uint8 _staggerSlot = 0;
+        ObjectGuid _lifebloomTarget;
+        mutable uint32 _periodicBudgetStart = 0;
+        mutable uint32 _periodicBudget = 0;
 
         std::unordered_map<uint32, uint32> _spellCooldowns;
     };
