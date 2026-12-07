@@ -9,3 +9,5 @@
 !northgate_assist_spawn_equipment.sql
 !northgate_assist_outfit.sql
 !northgate_assist_outfit.md
+!northgate_quests_start.sql
+!northgate_quests_start_verify.sql
