@@ -152,6 +152,8 @@ class TC_GAME_API ThreatManager
         void EvaluateSuppressed(bool canExpire = false);
         ///== AFFECT MY THREAT LIST ==
         void AddThreat(Unit* target, float amount, SpellInfo const* spell = nullptr, bool ignoreModifiers = false, bool ignoreRedirects = false);
+        void SetGeneratedThreatMultiplier(float multiplier) { _generatedThreatMultiplier = multiplier; }
+        void UpdateVictim(); // Re-evaluate immediately after a scripted threat change.
         void ScaleThreat(Unit* target, float factor);
         // Modify target's threat by +percent%
         void ModifyThreatByPercent(Unit* target, float percent) { if (percent) ScaleThreat(target, 0.01f * (100.0f + percent)); }
@@ -222,7 +224,6 @@ class TC_GAME_API ThreatManager
         std::vector<ObjectGuid> _needsAIUpdate;
 
         // picks a new victim - called from ::Update periodically
-        void UpdateVictim();
         ThreatReference const* ReselectVictim();
         ThreatReference const* _currentVictimRef;
         ThreatReference const* _fixateRef;
@@ -231,6 +232,7 @@ class TC_GAME_API ThreatManager
         void PutThreatenedByMeRef(ObjectGuid const& guid, ThreatReference* ref);
         void PurgeThreatenedByMeRef(ObjectGuid const& guid);
         std::unordered_map<ObjectGuid, ThreatReference*> _threatenedByMe; // these refs are entries for myself on other units' threat lists
+        float _generatedThreatMultiplier = 1.0f;
         std::array<float, MAX_SPELL_SCHOOL> _singleSchoolModifiers; // most spells are single school - we pre-calculate these and store them
         mutable std::unordered_map<std::underlying_type<SpellSchoolMask>::type, float> _multiSchoolModifiers; // these are calculated on demand
 

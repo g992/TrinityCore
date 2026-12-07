@@ -5,9 +5,11 @@
 #include "AssistTactics.h"
 #include "AreaTrigger.h"
 #include "CellImpl.h"
+#include "ChaseMovementGenerator.h"
 #include "Creature.h"
 #include "GridNotifiersImpl.h"
 #include "MotionMaster.h"
+#include "PhasingHandler.h"
 #include "Player.h"
 #include "Spell.h"
 #include "SpellAuras.h"
@@ -17,6 +19,33 @@
 
 namespace NorthgateAssist::Tactics
 {
+    bool SamePhase(PhaseShift const& left, PhaseShift const& right)
+    {
+        auto samePhase = [](PhaseShift::PhaseRef const& lhs, PhaseShift::PhaseRef const& rhs)
+        {
+            return lhs.Id == rhs.Id && lhs.Flags == rhs.Flags;
+        };
+        auto mapId = [](auto const& map) { return map.first; };
+        return left.GetFlags() == right.GetFlags() && left.GetPersonalGuid() == right.GetPersonalGuid() &&
+            std::ranges::equal(left.GetPhases(), right.GetPhases(), samePhase) &&
+            std::ranges::equal(left.GetVisibleMapIds(), right.GetVisibleMapIds(), {}, mapId, mapId) &&
+            std::ranges::equal(left.GetUiMapPhaseIds(), right.GetUiMapPhaseIds(), {}, mapId, mapId);
+    }
+
+    bool SyncPhase(Creature& bot, Player const& owner)
+    {
+        if (SamePhase(bot.GetPhaseShift(), owner.GetPhaseShift()) &&
+            SamePhase(bot.GetSuppressedPhaseShift(), owner.GetSuppressedPhaseShift()))
+            return false;
+
+        PhasingHandler::InheritPhaseShift(&bot, &owner);
+        bot.OnPhaseChange();
+        bot.GetCombatManager().RevalidateCombat();
+        bot.RemoveNotOwnSingleTargetAuras(true);
+        bot.UpdateObjectVisibility(true);
+        return true;
+    }
+
     bool TryAvoidHostileAreaTrigger(Creature* me, Player* owner)
     {
         if (!me || !owner || !me->IsAlive())
@@ -113,35 +142,22 @@ namespace NorthgateAssist::Tactics
         return nullptr;
     }
 
-    void UpdateCombatPositioning(Creature* me, Unit* target, AssistSpecProfile const& profile, uint8 formationSlot)
+    void UpdateCombatPositioning(Creature* me, Unit* target, AssistSpecProfile const& profile)
     {
         if (!me || !target || !target->IsAlive())
             return;
 
         float dist = me->GetDistance(target);
 
-        if (profile.role == AssistRole::Tank)
+        if (profile.role == AssistRole::Tank || profile.role == AssistRole::MeleeDps)
         {
-            if (dist > 3.5f || !me->IsWithinLOSInMap(target))
-                me->GetMotionMaster()->MoveChase(target, 2.5f);
-            return;
-        }
-
-        if (profile.role == AssistRole::MeleeDps)
-        {
-            // Position slightly behind the target when someone else is tanking it
-            if (target->GetVictim() && target->GetVictim() != me)
+            auto const* chase = dynamic_cast<ChaseMovementGenerator const*>(me->GetMotionMaster()->GetCurrentMovementGenerator());
+            if (!chase || chase->GetTarget() != target)
+                me->GetMotionMaster()->MoveChase(target);
+            if (me->IsWithinMeleeRange(target) && !me->HasInArc(2.0f * float(M_PI) / 3.0f, target))
             {
-                float backAngle = static_cast<float>(M_PI) + (static_cast<float>(formationSlot % 3) - 1.0f) * 0.45f;
-                if (dist > 4.5f || target->HasInArc(static_cast<float>(M_PI) * 0.6f, me))
-                {
-                    Position pos = target->GetNearPosition(2.5f, backAngle);
-                    me->GetMotionMaster()->MovePoint(0, pos);
-                }
-            }
-            else if (dist > 3.5f)
-            {
-                me->GetMotionMaster()->MoveChase(target, 2.5f);
+                me->SetInFront(target);
+                me->SetFacingToObject(target, false);
             }
             return;
         }
@@ -168,22 +184,22 @@ namespace NorthgateAssist::Tactics
 
     void UpdateFollowFormation(Creature* me, Player* owner, uint8 formationSlot, bool stayInPlace)
     {
-        if (!me || !owner || stayInPlace)
+        if (!me || !owner)
             return;
 
-        float dist = me->GetDistance(owner);
-        if (dist > 48.0f)
+        MotionMaster* motion = me->GetMotionMaster();
+        bool following = motion->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE;
+        if (stayInPlace)
         {
-            float angleOffset = static_cast<float>(M_PI) + (static_cast<float>(formationSlot % 6) - 2.5f) * 0.45f;
-            Position pos = owner->GetNearPosition(3.5f, angleOffset);
-            me->NearTeleportTo(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), owner->GetOrientation());
+            if (following)
+                motion->Clear();
             return;
         }
 
         float rowDist = 2.8f + static_cast<float>(formationSlot / 5) * 2.2f;
         float arcAngle = static_cast<float>(M_PI) + (static_cast<float>(formationSlot % 5) - 2.0f) * 0.48f;
 
-        if (dist > rowDist + 2.5f)
-            me->GetMotionMaster()->MoveFollow(owner, rowDist, arcAngle);
+        if (!following && me->GetDistance(owner) > rowDist + 2.5f)
+            motion->MoveFollow(owner, rowDist, arcAngle);
     }
 }

@@ -22,6 +22,7 @@
 #include "AssistTactics.h"
 #include "Creature.h"
 #include "DB2Stores.h"
+#include "ItemTemplate.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
@@ -31,7 +32,9 @@
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "TemporarySummon.h"
 #include "ThreatManager.h"
+#include "World.h"
 #include <algorithm>
 #include <limits>
 
@@ -212,17 +215,42 @@ namespace NorthgateAssist
     {
     }
 
-    void AssistBotAI::BindToSquad(ObjectGuid ownerGuid, AssistSpec spec, uint8 formationSlot, uint32 previousBeast)
+    void AssistBotAI::InitializeAI()
     {
-        _ownerGuid = ownerGuid;
-        _spec = spec;
+        TempSummon* summon = me->ToTempSummon();
+        Player* owner = summon ? Object::ToPlayer(summon->GetSummonerUnit()) : nullptr;
+        auto const& profiles = GetAllSpecProfiles();
+        auto profile = std::ranges::find(profiles, me->GetEntry(), &AssistSpecProfile::creatureEntry);
+        if (owner && profile != profiles.end())
+        {
+            _ownerGuid = owner->GetGUID();
+            _spec = profile->spec;
+            me->SetFaction(owner->GetFaction());
+            me->SetOwnerGUID(_ownerGuid);
+            me->SetCreatorGUID(_ownerGuid);
+            me->SetReactState(REACT_PASSIVE);
+            me->SetNoCallAssistance(true);
+            me->SetTreatAsRaidUnit(true);
+            me->SetImmuneToAll(false);
+            me->SetRegenerateHealth(false);
+            me->GetThreatManager().SetGeneratedThreatMultiplier(IsTank() ? 10.0f : 1.0f);
+            for (uint32 slot = 0; slot < _outfitItems.size(); ++slot)
+                _templateItems[slot] = me->GetVirtualItemId(slot);
+        }
+
+        ScriptedAI::InitializeAI();
+        if (!_ownerGuid.IsEmpty())
+            SyncWithOwner(owner);
+    }
+
+    void AssistBotAI::BindToSquad(uint8 formationSlot, uint32 previousBeast)
+    {
+        _formationSlot = formationSlot;
         _summons.PreferDifferentBeast(previousBeast);
         if (UsesFocus(_spec))
             _classResource = ResourceCap(_spec);
         else if (GetProfile().unitClass == CLASS_WARLOCK)
             _classResource = 30;
-        _formationSlot = formationSlot;
-        _spellCooldowns.clear();
         if (UsesTargetComboPoints(_spec))
             me->SetMaxPower(POWER_COMBO_POINTS, ResourceCap(_spec));
     }
@@ -290,6 +318,21 @@ namespace NorthgateAssist
                 member->hunterPetEntry = _summons.GetPetEntry();
     }
 
+    bool AssistBotAI::Revive()
+    {
+        if (me->getDeathState() != CORPSE || !me->IsInWorld() || me->IsDestroyedObject())
+            return false;
+
+        // TempSummons have no DB spawn to respawn through Creature::Respawn.
+        me->setDeathState(JUST_RESPAWNED);
+        me->SetImmuneToAll(false);
+        Reset();
+        _appearanceLevel = 0;
+        ApplyLevelAppearance(me->GetLevel());
+        me->SetFullHealth();
+        return true;
+    }
+
     void AssistBotAI::ApplyLevelAppearance(uint8 level)
     {
         if (_appearanceLevel == level)
@@ -297,20 +340,49 @@ namespace NorthgateAssist
         _appearanceLevel = level;
 
         std::optional<AssistAppearance> look = AssistPairing::Instance().PickAppearance(_spec, level, me->GetGUID().GetCounter());
-        if (!look)
-            return;
-
-        if (look->displayId && me->GetNativeDisplayId() != look->displayId)
+        if (look && look->displayId && me->GetNativeDisplayId() != look->displayId)
         {
             me->SetDisplayId(look->displayId, true);
             me->RestoreDisplayId();
         }
 
-        for (uint32 slot = 0; slot < 3; ++slot)
+        _outfitItems = _templateItems;
+        if (look)
+            std::ranges::copy(look->items, _outfitItems.begin());
+        if (!_outfitItems[0] && !_outfitItems[1] && !_outfitItems[2] && _spec != AssistSpec::DruidFeral)
+            _outfitItems = _templateItems;
+
+        bool rangedHunter = _spec == AssistSpec::HunterBeastMastery || _spec == AssistSpec::HunterMarksmanship;
+        if (rangedHunter)
         {
-            _outfitItems[slot] = look->items[slot];
-            me->SetVirtualItem(slot, _formEquipmentHidden ? 0 : _outfitItems[slot]);
+            auto isRangedWeapon = [](uint32 id)
+            {
+                ItemEntry const* item = sItemStore.LookupEntry(id);
+                return item && item->ClassID == ITEM_CLASS_WEAPON &&
+                    (item->SubclassID == ITEM_SUBCLASS_WEAPON_BOW || item->SubclassID == ITEM_SUBCLASS_WEAPON_GUN ||
+                     item->SubclassID == ITEM_SUBCLASS_WEAPON_CROSSBOW);
+            };
+            uint32 ranged = _outfitItems[2];
+            if (!isRangedWeapon(ranged))
+                ranged = isRangedWeapon(_outfitItems[0]) ? _outfitItems[0] : 34281;
+            _outfitItems = { 0, 0, ranged };
         }
+        else if (_spec == AssistSpec::HunterSurvival)
+            _outfitItems[2] = 0;
+        else if (_spec == AssistSpec::WarriorProtection || _spec == AssistSpec::PaladinProtection)
+        {
+            ItemEntry const* mainHand = sItemStore.LookupEntry(_outfitItems[0]);
+            if (!mainHand || mainHand->ClassID != ITEM_CLASS_WEAPON ||
+                (mainHand->InventoryType != INVTYPE_WEAPON && mainHand->InventoryType != INVTYPE_WEAPONMAINHAND))
+                _outfitItems[0] = 12944;
+            ItemEntry const* offHand = sItemStore.LookupEntry(_outfitItems[1]);
+            if (!offHand || offHand->InventoryType != INVTYPE_SHIELD)
+                _outfitItems[1] = 143;
+        }
+
+        me->SetSheath(rangedHunter ? SHEATH_STATE_RANGED : SHEATH_STATE_MELEE);
+        for (uint32 slot = 0; slot < _outfitItems.size(); ++slot)
+            me->SetVirtualItem(slot, _formEquipmentHidden ? 0 : _outfitItems[slot]);
     }
 
     void AssistBotAI::Reset()
@@ -331,6 +403,8 @@ namespace NorthgateAssist
         _rapidFireHits = 0;
         _spellCooldowns.clear();
         _gcdTimer = 0;
+        _tankTauntTimer = 0;
+        _healthRegenTimer = 0;
         _reactionTimer = 200;
         _classResource = UsesFocus(_spec) ? ResourceCap(_spec) : GetProfile().unitClass == CLASS_WARLOCK ? 30 : 0;
         _comboTarget.Clear();
@@ -378,88 +452,105 @@ namespace NorthgateAssist
         }
     }
 
-    void AssistBotAI::CheckTankAggro(AssistSquad const& squad, Player const* owner, std::vector<Unit*> const& enemies)
+    void AssistBotAI::CheckTankAggro(AssistSquad const& squad, Unit* preferred, std::vector<Unit*> const& enemies)
     {
         if (_tankTauntTimer || enemies.empty())
             return;
 
         auto rotation = GetAssistRotation(_spec, me->GetLevel());
-        auto taunt = std::ranges::find_if(*rotation, [&](AssistSpellDef const& def)
+        auto learned = std::ranges::find_if(*rotation, [&](AssistSpellDef const& def)
         {
             return def.kind == AssistSpellKind::Taunt && def.minLevel <= me->GetLevel();
         });
-        if (taunt == rotation->end())
+        // The companion tank role needs a pull even before the player's taunt unlock level.
+        auto const& kit = GetProfile().legacySpells;
+        auto fallback = std::ranges::find(kit, AssistSpellKind::Taunt, &AssistSpellDef::kind);
+        AssistSpellDef const* taunt = learned != rotation->end() ? &*learned : fallback != kit.end() ? &*fallback : nullptr;
+        if (!taunt)
             return;
 
         SpellInfo const* info = sSpellMgr->GetSpellInfo(taunt->spellId, me->GetMap()->GetDifficultyID());
         if (!info)
+            info = sSpellMgr->GetSpellInfo(taunt->spellId, DIFFICULTY_NONE);
+        if (!info)
             return;
 
-        _tankTauntTimer = std::max(taunt->cooldownMs, info->GetRecoveryTime());
-        uint32 enemyCount = static_cast<uint32>(enemies.size());
-        auto const& effects = info->GetEffects();
-        auto tauntEffect = std::ranges::find_if(effects, [](SpellEffectInfo const& effect)
+        uint32 auraMask = 0;
+        uint32 attackMeMask = 0;
+        uint32 effectMask = 0;
+        for (SpellEffectInfo const& effect : info->GetEffects())
         {
-            return effect.ApplyAuraName == SPELL_AURA_MOD_TAUNT;
-        });
+            if (effect.IsEffect())
+                effectMask |= 1u << effect.EffectIndex;
+            if (effect.IsAura(SPELL_AURA_MOD_TAUNT))
+                auraMask |= 1u << effect.EffectIndex;
+            if (effect.IsEffect(SPELL_EFFECT_ATTACK_ME))
+                attackMeMask |= 1u << effect.EffectIndex;
+        }
+        uint32 immunityMask = auraMask ? auraMask : attackMeMask ? attackMeMask : effectMask;
 
-        struct RescueTarget
-        {
-            Unit* enemy;
-            float highestThreat;
-        };
-        std::vector<RescueTarget> rescue;
-        RescueTarget weakest{};
-        float weakestRatio = 0.0f;
+        Unit* firstPulled = nullptr;
         for (Unit* enemy : enemies)
         {
-            Unit const* victim = enemy->GetVictim();
-            AssistMember const* victimMember = victim ? squad.FindMember(victim->GetGUID()) : nullptr;
-            if (victim == me || (victimMember && victimMember->role == AssistRole::Tank) ||
-                !enemy->CanHaveThreatList() || !me->IsValidAttackTarget(enemy) ||
-                (taunt->maxRange > 0.0f && !me->IsWithinDistInMap(enemy, taunt->maxRange)) ||
-                !me->IsWithinLOSInMap(enemy) ||
-                !std::ranges::all_of(taunt->conditions, [&](AssistCondition const& condition)
-                {
-                    return MeetsCondition(condition, enemy, enemyCount);
-                }) ||
-                (tauntEffect != effects.end() && enemy->IsImmunedToSpell(info, 1u << tauntEffect->EffectIndex, me)))
+            if (!enemy->CanHaveThreatList())
                 continue;
 
-            ThreatManager const& threat = enemy->GetThreatManager();
+            ThreatManager& threat = enemy->GetThreatManager();
+            Unit const* victim = threat.GetLastVictim();
+            AssistMember const* victimMember = victim ? squad.FindMember(victim->GetGUID()) : nullptr;
+            if (victim == me || (victimMember && victimMember->role == AssistRole::Tank) ||
+                threat.GetFixateTarget() || !me->IsWithinDistInMap(enemy, taunt->maxRange) ||
+                !me->IsWithinLOSInMap(enemy) ||
+                !std::ranges::all_of(taunt->conditions, [&](AssistCondition const& condition)
+                    { return MeetsCondition(condition, enemy, uint32(enemies.size())); }) ||
+                enemy->IsImmunedToSpell(info, immunityMask, me))
+                continue;
+
             float highest = 0.0f;
             for (ThreatReference const* ref : threat.GetUnsortedThreatList())
-                if (ref->IsAvailable())
+                if (ref->IsAvailable() && ref->GetVictim() != me)
                     highest = std::max(highest, ref->GetThreat());
 
-            float ratio = highest > 0.0f ? threat.GetThreat(me) / highest : 0.0f;
-            if (!weakest.enemy || ratio < weakestRatio ||
-                (ratio == weakestRatio && enemy->GetGUID() < weakest.enemy->GetGUID()))
-            {
-                weakest = { enemy, highest };
-                weakestRatio = ratio;
-            }
-
-            if (victim == owner || (victimMember && victimMember->role == AssistRole::Healer))
-                rescue.push_back({ enemy, highest });
+            // Pull the engaged pack using the class taunt aura and leave enough threat
+            // to hold it after the aura expires, even if the player spell cannot be cast.
+            float needed = highest * 1.31f + _abilityDamage * 10.0f - threat.GetThreat(me);
+            threat.AddThreat(me, std::max(0.0f, needed), nullptr, true, true);
+            if (!threat.IsThreatenedBy(me))
+                continue;
+            if (auraMask)
+                me->AddAura(info, auraMask, enemy);
+            threat.UpdateVictim();
+            if (threat.GetLastVictim() == me && (!firstPulled || enemy == preferred))
+                firstPulled = enemy;
         }
 
-        if (!weakest.enemy || me->CastSpell(weakest.enemy, info->Id, CastSpellExtraArgs(TRIGGERED_FULL_MASK)) != SPELL_CAST_OK)
+        if (!firstPulled)
             return;
 
-        auto snapThreat = [&](RescueTarget const& target)
+        PlaySpellVisual(info, firstPulled, false);
+        _tankTauntTimer = std::max({ 1000u, taunt->cooldownMs, info->GetRecoveryTime() });
+    }
+
+    void AssistBotAI::UpdateHealthRegen(uint32 diff)
+    {
+        if (me->IsInCombat() || me->GetHealth() == me->GetMaxHealth())
         {
-            ThreatManager& threat = target.enemy->GetThreatManager();
-            // Clear the 130% ranged pull threshold without reducing existing threat.
-            float needed = target.highestThreat * 1.31f + 1.0f - threat.GetThreat(me);
-            if (needed > 0.0f)
-                threat.AddThreat(me, needed, nullptr, true, true);
-        };
-        snapThreat(weakest);
-        if (rescue.size() >= 2)
-            for (RescueTarget const& target : rescue)
-                if (target.enemy != weakest.enemy)
-                    snapThreat(target);
+            _healthRegenTimer = 0;
+            return;
+        }
+
+        _healthRegenTimer += diff;
+        if (_healthRegenTimer < 2 * IN_MILLISECONDS)
+            return;
+
+        float fraction = me->GetLevel() < 15 ? 0.20f / me->GetLevel() : 0.015f;
+        float rate = sWorld->getRate(RATE_HEALTH);
+        if (rate > 0.0f)
+        {
+            double amount = me->GetMaxHealth() * double(fraction * rate) * (_healthRegenTimer / (2 * IN_MILLISECONDS));
+            me->ModifyHealth(std::max<int64>(1, static_cast<int64>(amount)));
+        }
+        _healthRegenTimer %= 2 * IN_MILLISECONDS;
     }
 
     bool AssistBotAI::MeetsCondition(AssistCondition const& condition, Unit const* target, uint32 enemyCount) const
@@ -632,7 +723,7 @@ namespace NorthgateAssist
         _pendingDamage = pendingDamage;
         _pendingHeal = pendingHeal;
         _pendingUntil = GameTime::GetGameTimeMS() + castTime + 2500; // cast + projectile travel
-        _pendingHealTarget = GetProfile().dataBacked && def.kind != AssistSpellKind::HealAoe ? target->GetGUID() : ObjectGuid::Empty;
+        _pendingHealTarget = def.kind != AssistSpellKind::HealAoe ? target->GetGUID() : ObjectGuid::Empty;
         if (def.spellId == 49998 && _spec == AssistSpec::DeathKnightBlood)
         {
             _pendingHeal = static_cast<uint32>(me->GetMaxHealth() * 0.12f);
@@ -777,8 +868,9 @@ namespace NorthgateAssist
         }
     }
 
-    void AssistBotAI::ModifyHealDone(Unit const* receiver, uint32& amount)
+    void AssistBotAI::ModifyHealDone(Unit const* receiver, uint32& amount, SpellInfo const* spell)
     {
+        ResolveHeal(receiver, amount, spell);
         if (UsesStageFourCombat(_spec) && receiver && !_scripted)
         {
             // This hook runs before health changes. UnitScript::OnHeal observes effective healing afterward.
@@ -790,15 +882,17 @@ namespace NorthgateAssist
             amount = static_cast<uint32>(std::clamp<double>(amount * static_cast<double>(modifier), 1.0, std::numeric_limits<int32>::max()));
     }
 
-    void AssistBotAI::ResolveHeal(Unit const* receiver, uint32& gain) const
+    void AssistBotAI::ResolveHeal(Unit const* receiver, uint32& gain, SpellInfo const* spell) const
     {
         if (_scripted || gain == 0 || UsesStageFourCombat(_spec))
             return;
 
-        if (_pendingUntil && GameTime::GetGameTimeMS() <= _pendingUntil && _pendingHeal &&
+        bool deathStrikeHeal = _pendingSpellId == 49998 && spell && spell->Id == 45470;
+        if (spell && (spell->Id == _pendingSpellId || deathStrikeHeal) &&
+            _pendingUntil && GameTime::GetGameTimeMS() <= _pendingUntil && _pendingHeal &&
             (!_pendingHealTarget || (receiver && receiver->GetGUID() == _pendingHealTarget)))
         {
-            gain = _pendingSpellId == 49998 ? std::min(gain, _pendingHeal) : _pendingHeal;
+            gain = deathStrikeHeal ? std::min(gain, _pendingHeal) : _pendingHeal;
             return;
         }
 
@@ -1128,8 +1222,11 @@ namespace NorthgateAssist
         CastSpellExtraArgs utilityArgs(TRIGGERED_FULL_MASK);
         bool melee = def.maxRange <= 8.0f;
 
-        if (target != me)
-            me->SetFacingToObject(target);
+        if (target != me && !me->HasInArc(2.0f * float(M_PI) / 3.0f, target))
+        {
+            me->SetInFront(target);
+            me->SetFacingToObject(target, false);
+        }
 
         // Shorten the companion GCD only. Keep the same throughput budget over
         // the faster cycle, and account for a cast, channel, or cooldown floor.
@@ -1242,18 +1339,17 @@ namespace NorthgateAssist
             }
             case AssistSpellKind::Resurrect:
             {
-                if (dataBacked && target->IsPlayer())
+                if (target->IsPlayer())
                 {
                     if (!cast(target))
                         return false;
                     break;
                 }
+                Creature* deadBot = target->ToCreature();
+                auto* ai = deadBot ? dynamic_cast<AssistBotAI*>(deadBot->AI()) : nullptr;
+                if (!ai || !ai->Revive())
+                    return false;
                 PlaySpellVisual(spellInfo, target, false);
-                if (Creature* deadBot = target->ToCreature())
-                {
-                    deadBot->Respawn(true);
-                    deadBot->SetFullHealth();
-                }
                 break;
             }
             case AssistSpellKind::HealDirect:
@@ -1413,12 +1509,16 @@ namespace NorthgateAssist
 
     void AssistBotAI::RemoveFromOwnerVirtualParty()
     {
-        if (AssistSquad* squad = AssistManager::Instance().GetSquad(_ownerGuid))
-            squad->RemoveVirtualPartyMember(ObjectAccessor::FindConnectedPlayer(_ownerGuid), me->GetGUID());
+        Player* owner = ObjectAccessor::FindPlayer(_ownerGuid);
+        if (owner && owner->IsAlive() && !owner->IsBeingTeleported() && me->IsInMap(owner))
+            if (AssistSquad* squad = AssistManager::Instance().GetSquad(_ownerGuid))
+                squad->RemoveVirtualPartyMember(owner, me->GetGUID());
     }
 
     void AssistBotAI::JustDied(Unit* /*killer*/)
     {
+        if (AssistSquad* squad = AssistManager::Instance().GetSquad(_ownerGuid))
+            squad->OnMemberDied(*me);
         _summons.Clear();
         ResetStageFour();
         ResetEvoker();
@@ -1444,6 +1544,7 @@ namespace NorthgateAssist
         if (!me->IsAlive())
             return;
 
+        UpdateHealthRegen(diff);
         if (_reactionTimer > diff)
         {
             _reactionTimer -= diff;
@@ -1454,13 +1555,8 @@ namespace NorthgateAssist
         _reactionTimer = std::max<uint32>(100, cfg.reactionMs);
 
         Player* owner = ObjectAccessor::FindPlayer(_ownerGuid);
-        if (!owner || !me->IsInMap(owner))
-        {
-            _summons.Clear();
-            RemoveFromOwnerVirtualParty();
-            me->DespawnOrUnsummon();
+        if (!owner || !me->IsInMap(owner) || owner->IsBeingTeleported())
             return;
-        }
 
         AssistSquad* squad = AssistManager::Instance().GetSquad(_ownerGuid);
         AssistMember* member = squad ? squad->FindMember(me->GetGUID()) : nullptr;
@@ -1470,6 +1566,26 @@ namespace NorthgateAssist
             me->DespawnOrUnsummon();
             return;
         }
+
+        if (!owner->IsAlive())
+        {
+            bool wasFighting = me->IsInCombat() || me->GetVictim();
+            if (wasFighting || owner->getDeathState() != CORPSE)
+                me->CombatStop(true);
+            _summons.Clear();
+            if (GetProfile().role == AssistRole::Healer && squad->GetMode() != AssistMode::Passive &&
+                owner->getDeathState() == CORPSE && !wasFighting && !me->HasUnitState(UNIT_STATE_CASTING) &&
+                !IsOnGcd() && me->InSamePhase(owner))
+            {
+                auto rotation = GetAssistRotation(_spec, me->GetLevel());
+                for (AssistSpellDef const& def : *rotation)
+                    if (def.kind == AssistSpellKind::Resurrect && CastAssistSpell(def, owner, squad, 0))
+                        break;
+            }
+            return;
+        }
+
+        Tactics::SyncPhase(*me, *owner);
 
         bool hasSummonPolicy = GetProfile().petPolicy != AssistPetPolicy::None;
         bool stageFour = UsesStageFourCombat(_spec);
@@ -1514,7 +1630,12 @@ namespace NorthgateAssist
             return;
         }
 
-        std::vector<Unit*> enemies = squad->GetCombatEnemies(owner, IsTank());
+        std::vector<Unit*> enemies = squad->GetCombatEnemies(owner);
+        std::erase_if(enemies, [&](Unit const* enemy)
+        {
+            return !me->IsInMap(enemy) || !me->InSamePhase(enemy) || !me->IsValidAttackTarget(enemy) ||
+                (enemy->IsCreature() && enemy->ToCreature()->IsInEvadeMode());
+        });
         if (IsEvoker(_spec))
         {
             MaintainEvokerDisplay(!enemies.empty() || casting);
@@ -1534,12 +1655,22 @@ namespace NorthgateAssist
             return;
         }
 
-        Unit* summonTarget = hasSummonPolicy && !_stealthed && !enemies.empty() ? squad->GetPriorityTarget(owner, me, enemies) : nullptr;
+        Unit* target = IsTank() ? Strategies::SelectTankTarget(*this, *squad, owner, enemies) :
+            squad->GetPriorityTarget(owner, me, enemies);
+        Unit* summonTarget = hasSummonPolicy && !_stealthed ? target : nullptr;
         if (stageFour)
             UpdateStageFourSummons(*owner, *squad, enemies);
 
+        // Movement and swings run on the reaction timer, independently of the spell rotation.
+        if (!casting && target && UsesMeleeAutoAttack(GetProfile()))
+        {
+            me->Attack(target, !_stealthed);
+            if (!_avoidTimer)
+                Tactics::UpdateCombatPositioning(me, target, GetProfile());
+        }
+
         if (IsTank())
-            CheckTankAggro(*squad, owner, enemies);
+            CheckTankAggro(*squad, target, enemies);
 
         if (casting)
         {
@@ -1561,8 +1692,10 @@ namespace NorthgateAssist
                 _classResource = 0;
                 me->SetPower(POWER_COMBO_POINTS, 0);
             }
-            if (me->IsInCombat())
+            if (me->IsInCombat() || me->GetVictim())
                 me->CombatStop(true);
+            if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
+                me->GetMotionMaster()->Clear();
 
             if (GetProfile().role == AssistRole::Healer && !IsOnGcd())
                 Strategies::ExecuteHealerStrategy(*this, *squad, owner, allies, enemies);
@@ -1577,16 +1710,22 @@ namespace NorthgateAssist
             switch (GetProfile().role)
             {
                 case AssistRole::Tank:
-                    Strategies::ExecuteTankStrategy(*this, *squad, owner, enemies);
+                    Strategies::ExecuteTankStrategy(*this, *squad, target, enemies);
                     break;
                 case AssistRole::Healer:
                     Strategies::ExecuteHealerStrategy(*this, *squad, owner, allies, enemies);
                     break;
                 case AssistRole::MeleeDps:
                 case AssistRole::RangedDps:
-                    Strategies::ExecuteDpsStrategy(*this, *squad, owner, enemies);
+                    Strategies::ExecuteDpsStrategy(*this, *squad, target, enemies);
                     break;
             }
+        }
+
+        if (_stealthed && target && UsesMeleeAutoAttack(GetProfile()) && !IsOnGcd() && me->IsWithinMeleeRange(target))
+        {
+            LeaveStealth();
+            me->Attack(target, true);
         }
 
         _summons.Assist(summonTarget);

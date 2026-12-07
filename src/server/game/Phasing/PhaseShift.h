@@ -94,6 +94,7 @@ public:
     ~PhaseShift();
 
     ObjectGuid GetPersonalGuid() const { return PersonalGuid; }
+    EnumFlag<PhaseShiftFlags> GetFlags() const { return Flags; }
 
     bool AddPhase(uint32 phaseId, PhaseFlags flags, std::vector<Condition> const* areaConditions, int32 references = 1);
     EraseResult<PhaseContainer> RemovePhase(uint32 phaseId);

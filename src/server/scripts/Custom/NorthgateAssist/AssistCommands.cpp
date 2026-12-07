@@ -99,7 +99,7 @@ namespace
         return ai && !ai->GetOwnerGuid().IsEmpty() ? ai : nullptr;
     }
 
-    // Replaces the numbers of real spell casts by balanced amounts and gives tanks their threat
+    // Balances the amounts of real companion spell casts.
     class northgate_assist_unitscript : public UnitScript
     {
     public:
@@ -117,12 +117,6 @@ namespace
                 ai->ResolvePeriodicDamage(damage);
         }
 
-        void OnHeal(Unit* healer, Unit* receiver, uint32& gain) override
-        {
-            if (AssistBotAI* ai = GetAssistAI(healer))
-                ai->ResolveHeal(receiver, gain);
-        }
-
         void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
         {
             if (!damage)
@@ -132,10 +126,6 @@ namespace
                 float modifier = ai->GetPassiveModifiers().damageDone;
                 if (modifier != 1.0f)
                     damage = static_cast<uint32>(std::clamp<double>(damage * static_cast<double>(modifier), 1.0, std::numeric_limits<uint32>::max()));
-
-                // Tank stance: every point of tank damage is worth 4x threat.
-                if (ai->IsTank() && victim && attacker != victim && victim->CanHaveThreatList())
-                    victim->GetThreatManager().AddThreat(attacker, static_cast<float>(damage) * 3.0f, nullptr, true, true);
             }
 
             if (attacker && victim && attacker != victim && !victim->IsControlledByPlayer() &&
@@ -433,7 +423,6 @@ namespace
                 return true;
             }
 
-            squad->CleanupInvalidMembers(player);
             handler->PSendSysMessage("=== NorthgateAssist | Режим: %s | Состав: %zu ===",
                 ModeToString(squad->GetMode()), squad->GetMemberCount());
 

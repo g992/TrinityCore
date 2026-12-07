@@ -233,7 +233,7 @@ namespace NorthgateAssist
 
     Creature* AssistManager::EnsureWorldCompanion(Player* owner)
     {
-        if (!owner || !owner->IsInWorld() || !_config.enabled || !IsOpenWorld(owner))
+        if (!owner || !owner->IsInWorld() || !owner->IsAlive() || !_config.enabled || !IsOpenWorld(owner))
             return nullptr;
 
         AssistPairing const& pairing = AssistPairing::Instance();
@@ -242,7 +242,6 @@ namespace NorthgateAssist
             return nullptr;
 
         AssistSquad* squad = GetOrCreateSquad(owner);
-        squad->CleanupInvalidMembers(owner);
         if (squad->GetMemberCount() > 0)
             return nullptr;
 
@@ -264,7 +263,7 @@ namespace NorthgateAssist
         for (auto itr = _pendingWorldRestore.begin(); itr != _pendingWorldRestore.end(); )
         {
             Player* owner = ObjectAccessor::FindConnectedPlayer(*itr);
-            if (owner && (!owner->IsInWorld() || owner->GetSession()->PlayerLoading() || owner->IsBeingTeleported()))
+            if (owner && (!owner->IsInWorld() || !owner->IsAlive() || owner->GetSession()->PlayerLoading() || owner->IsBeingTeleported()))
             {
                 ++itr;
                 continue;
@@ -284,8 +283,16 @@ namespace NorthgateAssist
                 continue;
             }
 
-            if (owner->IsInWorld() && !_pendingWorldRestore.contains(owner->GetGUID()))
+            if (owner->IsInWorld() && !owner->IsBeingTeleported() && !owner->GetSession()->PlayerLoading())
             {
+                if (!owner->IsAlive() || _pendingWorldRestore.contains(owner->GetGUID()))
+                {
+                    if (!owner->IsAlive())
+                        itr->second->UpdateClientState(owner, IsUiSubscriber(owner->GetGUID()));
+                    ++itr;
+                    continue;
+                }
+
                 AssistPairing const& pairing = AssistPairing::Instance();
                 AssistSpec wanted = pairing.ResolveDefault(owner);
                 auto current = std::pair(owner->GetPrimarySpecialization(), wanted);
@@ -433,9 +440,8 @@ namespace NorthgateAssist
 
     void AssistManager::OnPlayerRepop(Player* player)
     {
-        if (!player)
-            return;
-        if (AssistSquad* squad = GetSquad(player->GetGUID()))
-            squad->RecallToOwner(player);
+        // Release runs before the graveyard teleport. Restore when the player is alive and settled.
+        if (player)
+            _pendingWorldRestore.insert(player->GetGUID());
     }
 }

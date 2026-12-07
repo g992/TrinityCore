@@ -12,6 +12,7 @@
 #include <vector>
 
 class Creature;
+class Map;
 class TempSummon;
 class Player;
 class Unit;
@@ -61,12 +62,12 @@ namespace NorthgateAssist
         void DismissAll();
         void ReplaceAll(Player* owner, AssistSpec spec); // open-world companion swap
         bool DismissBot(ObjectGuid botGuid);
-        void CleanupInvalidMembers(Player* owner);
 
         void SyncAllWithOwner(Player* owner);
         void OnOwnerZoneChanged(Player& owner, uint32 zone);
         void RelocateToOwner(Player* owner);
         void RecallToOwner(Player* owner);
+        void OnMemberDied(Creature const& bot);
 
         std::vector<AssistMember> const& GetMembers() const { return _members; }
         size_t GetMemberCount() const { return _members.size(); }
@@ -75,8 +76,7 @@ namespace NorthgateAssist
 
         // Shared tactical queries
         std::vector<Unit*> GetAllies(Player* owner) const;
-        std::vector<Unit*> GetCombatEnemies(Player* owner, bool includeSquadInSlaveMode = false) const;
-        Unit* GetPriorityTarget(Player* owner, Creature const* requester) const;
+        std::vector<Unit*> GetCombatEnemies(Player* owner) const;
         Unit* GetPriorityTarget(Player* owner, Creature const* requester, std::vector<Unit*> const& enemies) const;
         bool IsOwnerOrSquadInCombat(Player* owner) const;
         bool IsAlly(ObjectGuid guid, Player* owner) const;
@@ -92,11 +92,12 @@ namespace NorthgateAssist
         void RemoveVirtualPartyMember(Player* owner, ObjectGuid botGuid);
         void MarkDirty() { _partyDirty = true; }
 
-        // Dead companions come back to the owner after NorthgateAssist.RespawnSeconds
-        void ProcessRespawns(Player* owner);
-
     private:
         TempSummon* SummonBot(Player* owner, AssistSpec spec, uint8 slot);
+        Creature* SpawnMember(Player* owner, AssistMember& member);
+        void MaintainMembers(Player* owner);
+        bool IsRosterMap(Map const* map) const;
+        Creature* GetMemberCreature(Player const& owner, ObjectGuid guid) const;
         void UpdateVirtualParty(Player* owner, ObjectGuid excludedGuid);
         void ClearVirtualParty(Player* owner);
         void DespawnBots(Player* owner, std::vector<ObjectGuid> guids) const;
@@ -107,6 +108,7 @@ namespace NorthgateAssist
         ObjectGuid _ownerGuid;
         uint32 _mapId = 0;
         uint32 _instanceId = 0;
+        uint32 _nextMaintenance = 0;
         AssistMode _mode = AssistMode::Slave;
         ObjectGuid _forcedTargetGuid;
         bool _stayInPlace = false;

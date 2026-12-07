@@ -5,6 +5,7 @@
 #include "AssistSquad.h"
 #include "AssistBotAI.h"
 #include "AssistManager.h"
+#include "AssistTactics.h"
 #include "CombatManager.h"
 #include "Creature.h"
 #include "GameTime.h"
@@ -63,33 +64,27 @@ namespace NorthgateAssist
 
     Creature* AssistSquad::AddBot(Player* owner, AssistSpec spec, uint32 previousBeast)
     {
-        if (!owner || !owner->IsInWorld())
+        if (!owner || !owner->IsInWorld() || !owner->IsAlive() || owner->IsBeingTeleported())
             return nullptr;
 
-        CleanupInvalidMembers(owner);
+        if (!_members.empty() && !IsRosterMap(owner->GetMap()))
+            RelocateToOwner(owner);
 
         if (_members.size() >= GetMaxAllowedBots(owner))
             return nullptr;
 
         AssistSpecProfile const& profile = GetSpecProfile(spec);
 
-        TempSummon* summon = SummonBot(owner, spec, static_cast<uint8>(_members.size()));
-        if (!summon)
-            return nullptr;
-
         AssistMember member;
-        member.guid = summon->GetGUID();
         member.spec = spec;
         member.role = profile.role;
         member.formationSlot = static_cast<uint8>(_members.size());
+        member.hunterPetEntry = previousBeast;
+        Creature* summon = SpawnMember(owner, member);
+        if (!summon)
+            return nullptr;
+
         _members.push_back(member);
-
-        if (auto* botAI = dynamic_cast<AssistBotAI*>(summon->AI()))
-        {
-            botAI->BindToSquad(_ownerGuid, spec, member.formationSlot, previousBeast);
-            botAI->SyncWithOwner(owner);
-        }
-
         RebalanceRoles();
         _partyDirty = true;
         return summon;
@@ -104,64 +99,96 @@ namespace NorthgateAssist
         float angleOffset = static_cast<float>(M_PI) + (static_cast<float>(slot) - 1.5f) * 0.45f;
         Position spawnPos = owner->GetNearPosition(3.0f, angleOffset);
 
-        TempSummon* summon = owner->SummonCreature(profile.creatureEntry, spawnPos, TEMPSUMMON_MANUAL_DESPAWN);
+        return owner->SummonCreature(profile.creatureEntry, spawnPos, TEMPSUMMON_MANUAL_DESPAWN);
+    }
+
+    Creature* AssistSquad::SpawnMember(Player* owner, AssistMember& member)
+    {
+        TempSummon* summon = SummonBot(owner, member.spec, member.formationSlot);
         if (!summon)
             return nullptr;
 
+        auto* ai = dynamic_cast<AssistBotAI*>(summon->AI());
+        if (!ai || ai->GetOwnerGuid() != _ownerGuid)
+        {
+            summon->UnSummon();
+            return nullptr;
+        }
+
         _mapId = owner->GetMapId();
         _instanceId = owner->GetMap()->GetInstanceId();
-        summon->SetFaction(owner->GetFaction());
-        summon->SetOwnerGUID(owner->GetGUID());
-        summon->SetCreatorGUID(owner->GetGUID());
-        summon->SetReactState(REACT_PASSIVE); // Full AI control via AssistBotAI
+        member.guid = summon->GetGUID();
+        member.respawnAt = 0;
+        ai->BindToSquad(member.formationSlot, member.hunterPetEntry);
+        _partyDirty = true;
         return summon;
     }
 
-    void AssistSquad::ProcessRespawns(Player* owner)
+    bool AssistSquad::IsRosterMap(Map const* map) const
     {
-        if (!owner || !owner->IsInWorld())
-            return;
+        return map && map->GetId() == _mapId && map->GetInstanceId() == _instanceId;
+    }
 
+    Creature* AssistSquad::GetMemberCreature(Player const& owner, ObjectGuid guid) const
+    {
+        if (guid.IsEmpty() || !IsRosterMap(owner.FindMap()))
+            return nullptr;
+        Creature* bot = ObjectAccessor::GetCreature(owner, guid);
+        return bot && bot->IsInWorld() && !bot->IsDestroyedObject() ? bot : nullptr;
+    }
+
+    void AssistSquad::OnMemberDied(Creature const& bot)
+    {
+        if (IsRosterMap(bot.FindMap()))
+            if (AssistMember* member = FindMember(bot.GetGUID()))
+            {
+                member->respawnAt = GameTime::GetGameTimeMS() +
+                    AssistManager::Instance().GetConfig().respawnSeconds * IN_MILLISECONDS;
+                _partyDirty = true;
+            }
+    }
+
+    void AssistSquad::MaintainMembers(Player* owner)
+    {
         uint32 now = GameTime::GetGameTimeMS();
-        uint32 delayMs = AssistManager::Instance().GetConfig().respawnSeconds * IN_MILLISECONDS;
+        if (!owner->IsAlive() || now < _nextMaintenance || _members.empty())
+            return;
+        _nextMaintenance = now + 2000;
+
+        if (!IsRosterMap(owner->GetMap()))
+        {
+            RelocateToOwner(owner);
+            return;
+        }
 
         for (AssistMember& member : _members)
         {
-            Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
-            bool alive = bot && bot->IsInWorld() && bot->IsAlive();
-
-            if (alive)
+            Creature* bot = GetMemberCreature(*owner, member.guid);
+            if (bot)
             {
-                member.respawnAt = 0; // resurrected by a healer in the meantime
-                continue;
+                Tactics::SyncPhase(*bot, *owner);
+                if (bot->IsAlive())
+                {
+                    member.respawnAt = 0; // A squad healer may have resurrected it.
+                    bool withinLeash = bot->IsWithinDistInMap(owner, 60.0f);
+                    if (withinLeash ? owner->HaveAtClient(bot) || owner->GetViewpoint() : _stayInPlace)
+                        continue;
+                }
+                else if (!member.respawnAt)
+                    OnMemberDied(*bot);
             }
 
-            if (!member.respawnAt)
+            if (now < member.respawnAt)
+                continue;
+
+            ObjectGuid previous = member.guid;
+            uint64 health = bot && bot->IsAlive() ? bot->GetHealth() : 0;
+            if (Creature* replacement = SpawnMember(owner, member))
             {
-                member.respawnAt = now + delayMs;
-                _partyDirty = true;
-                continue;
+                if (health)
+                    replacement->SetHealth(std::min(health, replacement->GetMaxHealth()));
+                DespawnBots(owner, { previous });
             }
-
-            if (now < member.respawnAt || !owner->IsAlive())
-                continue;
-
-            // Time is up: remove the corpse and bring a fresh bot next to the owner
-            if (bot && bot->IsInWorld())
-                bot->DespawnOrUnsummon();
-
-            TempSummon* summon = SummonBot(owner, member.spec, member.formationSlot);
-            if (!summon)
-                continue;
-
-            member.guid = summon->GetGUID();
-            member.respawnAt = 0;
-            if (auto* botAI = dynamic_cast<AssistBotAI*>(summon->AI()))
-            {
-                botAI->BindToSquad(_ownerGuid, member.spec, member.formationSlot);
-                botAI->SyncWithOwner(owner);
-            }
-            _partyDirty = true;
         }
     }
 
@@ -182,7 +209,7 @@ namespace NorthgateAssist
         };
 
         Map* current = owner ? owner->FindMap() : nullptr;
-        if (current && current->GetId() == _mapId && current->GetInstanceId() == _instanceId)
+        if (IsRosterMap(current))
             despawn(current);
         else if (Map* previous = sMapMgr->FindMap(_mapId, _instanceId))
             previous->AddFarSpellCallback(std::move(despawn)); // Remove on the map that owns these GUIDs.
@@ -227,38 +254,14 @@ namespace NorthgateAssist
         return true;
     }
 
-    void AssistSquad::CleanupInvalidMembers(Player* owner)
-    {
-        if (!owner)
-            return;
-
-        auto oldSize = _members.size();
-        _members.erase(
-            std::remove_if(_members.begin(), _members.end(), [&](AssistMember const& m)
-            {
-                if (m.respawnAt)
-                    return false; // waiting for respawn, corpse may already be gone
-                Creature* bot = ObjectAccessor::GetCreature(*owner, m.guid);
-                return !bot || !bot->IsInWorld();
-            }),
-            _members.end());
-
-        if (_members.size() != oldSize)
-        {
-            RebalanceRoles();
-            _partyDirty = true;
-        }
-    }
-
     void AssistSquad::SyncAllWithOwner(Player* owner)
     {
         if (!owner)
             return;
 
-        CleanupInvalidMembers(owner);
         for (AssistMember const& member : _members)
         {
-            if (Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid))
+            if (Creature* bot = GetMemberCreature(*owner, member.guid))
             {
                 bot->SetFaction(owner->GetFaction());
                 if (auto* botAI = dynamic_cast<AssistBotAI*>(bot->AI()))
@@ -269,60 +272,86 @@ namespace NorthgateAssist
 
     void AssistSquad::OnOwnerZoneChanged(Player& owner, uint32 zone)
     {
+        if (!owner.IsAlive() || owner.IsBeingTeleported())
+            return;
+
         for (AssistMember const& member : _members)
-            if (Creature* bot = ObjectAccessor::GetCreature(owner, member.guid))
+            if (Creature* bot = GetMemberCreature(owner, member.guid))
+            {
+                Tactics::SyncPhase(*bot, owner);
                 if (auto* ai = dynamic_cast<AssistBotAI*>(bot->AI()))
                     ai->OnOwnerZoneChanged(owner, zone);
+            }
     }
 
     void AssistSquad::RelocateToOwner(Player* owner)
     {
-        if (!owner || !owner->IsInWorld())
+        if (!owner || !owner->IsInWorld() || !owner->IsAlive() || owner->IsBeingTeleported())
             return;
 
-        // Preserve specs and respawn cleanly on the new map
-        std::vector<std::pair<AssistSpec, uint32>> specs;
-        specs.reserve(_members.size());
-        for (AssistMember const& member : _members)
-            specs.emplace_back(member.spec, member.hunterPetEntry);
-
-        DismissAll();
-        _stayInPlace = false;
-
-        // Auto-adjust mode when entering/leaving dungeons or raids
-        if (Map const* map = owner->GetMap())
+        if (IsRosterMap(owner->GetMap()))
         {
-            if (map->IsRaid() && _mode != AssistMode::Passive)
+            _nextMaintenance = 0;
+            return;
+        }
+
+        ClearVirtualParty(owner);
+        std::vector<ObjectGuid> previous;
+        previous.reserve(_members.size());
+        for (AssistMember& member : _members)
+        {
+            previous.push_back(member.guid);
+            member.guid.Clear();
+        }
+        DespawnBots(owner, std::move(previous));
+        _mapId = owner->GetMapId();
+        _instanceId = owner->GetMap()->GetInstanceId();
+        _stayInPlace = false;
+        _forcedTargetGuid.Clear();
+        _incomingHeals.clear();
+
+        if (_mode != AssistMode::Passive)
+        {
+            if (owner->GetMap()->IsRaid())
                 _mode = AssistMode::Raid;
-            else if (map->IsDungeon() && _mode == AssistMode::Slave)
+            else if (owner->GetMap()->IsDungeon())
                 _mode = AssistMode::Dungeon;
-            else if (!map->IsDungeon() && !map->IsRaid() && _mode == AssistMode::Dungeon)
+            else
                 _mode = AssistMode::Slave;
         }
 
-        for (auto const& [spec, previousBeast] : specs)
-            AddBot(owner, spec, previousBeast);
-        UpdateVirtualParty(owner);
+        // Dead members retain their respawn deadline across map and instance changes.
+        if (_members.size() > GetMaxAllowedBots(owner))
+        {
+            _members.resize(GetMaxAllowedBots(owner));
+            RebalanceRoles();
+        }
+        _nextMaintenance = 0;
+        MaintainMembers(owner);
     }
 
     void AssistSquad::RecallToOwner(Player* owner)
     {
-        if (!owner)
+        if (!owner || !owner->IsInWorld() || !owner->IsAlive() || owner->IsBeingTeleported())
             return;
 
         _stayInPlace = false;
         _forcedTargetGuid.Clear();
-        CleanupInvalidMembers(owner);
 
         for (AssistMember const& member : _members)
         {
-            if (Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid))
+            if (Creature* bot = GetMemberCreature(*owner, member.guid))
             {
                 bot->CombatStop(true);
                 bot->GetThreatManager().ClearAllThreat();
                 if (!bot->IsAlive())
-                    bot->Respawn(true);
+                {
+                    auto* ai = dynamic_cast<AssistBotAI*>(bot->AI());
+                    if (!ai || !ai->Revive())
+                        continue;
+                }
                 bot->SetFullHealth();
+                Tactics::SyncPhase(*bot, *owner);
 
                 float angleOffset = static_cast<float>(M_PI) + (static_cast<float>(member.formationSlot) - 1.5f) * 0.45f;
                 Position pos = owner->GetNearPosition(3.0f, angleOffset);
@@ -357,7 +386,7 @@ namespace NorthgateAssist
             m.isTankHealer = false;
 
             if (Player* owner = ObjectAccessor::FindPlayer(_ownerGuid))
-                if (Creature* bot = ObjectAccessor::GetCreature(*owner, m.guid))
+                if (Creature* bot = GetMemberCreature(*owner, m.guid))
                     if (auto* botAI = dynamic_cast<AssistBotAI*>(bot->AI()))
                         botAI->SetFormationSlot(i);
 
@@ -383,7 +412,7 @@ namespace NorthgateAssist
         std::unordered_set<ObjectGuid> seen;
         auto tryAdd = [&](Unit* unit)
         {
-            if (unit && unit->IsInWorld() && unit->GetMapId() == owner->GetMapId() && seen.insert(unit->GetGUID()).second)
+            if (unit && owner->IsInMap(unit) && owner->InSamePhase(unit) && seen.insert(unit->GetGUID()).second)
                 allies.push_back(unit);
         };
 
@@ -400,7 +429,7 @@ namespace NorthgateAssist
 
         for (AssistMember const& member : _members)
         {
-            if (Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid))
+            if (Creature* bot = GetMemberCreature(*owner, member.guid))
                 tryAdd(bot);
         }
 
@@ -420,51 +449,38 @@ namespace NorthgateAssist
         return false;
     }
 
-    std::vector<Unit*> AssistSquad::GetCombatEnemies(Player* owner, bool includeSquadInSlaveMode) const
+    std::vector<Unit*> AssistSquad::GetCombatEnemies(Player* owner) const
     {
         std::vector<Unit*> enemies;
         if (!owner || _mode == AssistMode::Passive)
             return enemies;
 
         std::unordered_set<ObjectGuid> seen;
+        auto add = [&](Unit* enemy)
+        {
+            if (enemy && enemy->IsAlive() && owner->IsInMap(enemy) && owner->InSamePhase(enemy) &&
+                owner->IsValidAttackTarget(enemy) && seen.insert(enemy->GetGUID()).second)
+                enemies.push_back(enemy);
+        };
         auto collectFrom = [&](Unit const* ally)
         {
-            if (!ally)
+            if (!ally || !ally->IsAlive() || !owner->InSamePhase(ally))
                 return;
-
             for (auto const& [guid, ref] : ally->GetCombatManager().GetPvECombatRefs())
-            {
-                if (!ref)
-                    continue;
-                Unit* enemy = ref->GetOther(ally);
-                if (enemy && enemy->IsAlive() && enemy->IsInWorld() && owner->IsValidAttackTarget(enemy))
-                {
-                    if (seen.insert(enemy->GetGUID()).second)
-                        enemies.push_back(enemy);
-                }
-            }
+                add(ref->GetOther(ally));
+            for (Unit* attacker : ally->getAttackers())
+                if (!attacker->GetAffectingPlayer())
+                    add(attacker);
         };
 
-        // Tanks also cover enemies already fighting companions in Slave mode.
         collectFrom(owner);
-
-        if (_mode != AssistMode::Slave || includeSquadInSlaveMode)
-        {
-            for (AssistMember const& member : _members)
-            {
-                if (Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid))
-                    collectFrom(bot);
-            }
-        }
+        if (Unit* victim = owner->GetVictim(); victim && !victim->GetAffectingPlayer())
+            add(victim);
+        for (AssistMember const& member : _members)
+            collectFrom(GetMemberCreature(*owner, member.guid));
 
         if (!_forcedTargetGuid.IsEmpty())
-        {
-            if (Unit* forced = ObjectAccessor::GetUnit(*owner, _forcedTargetGuid))
-            {
-                if (forced->IsAlive() && owner->IsValidAttackTarget(forced) && seen.insert(forced->GetGUID()).second)
-                    enemies.push_back(forced);
-            }
-        }
+            add(ObjectAccessor::GetUnit(*owner, _forcedTargetGuid));
 
         return enemies;
     }
@@ -481,21 +497,10 @@ namespace NorthgateAssist
                 if (forced->IsAlive() && owner->IsValidAttackTarget(forced))
                     return true;
         }
-        if (_mode != AssistMode::Slave)
-        {
-            for (AssistMember const& member : _members)
-            {
-                if (Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid))
-                    if (bot->IsInCombat())
-                        return true;
-            }
-        }
+        for (AssistMember const& member : _members)
+            if (Creature* bot = GetMemberCreature(*owner, member.guid); bot && bot->IsInCombat() && owner->InSamePhase(bot))
+                return true;
         return false;
-    }
-
-    Unit* AssistSquad::GetPriorityTarget(Player* owner, Creature const* requester) const
-    {
-        return GetPriorityTarget(owner, requester, GetCombatEnemies(owner));
     }
 
     Unit* AssistSquad::GetPriorityTarget(Player* owner, Creature const* requester, std::vector<Unit*> const& enemies) const
@@ -508,13 +513,16 @@ namespace NorthgateAssist
         {
             if (Unit* forced = ObjectAccessor::GetUnit(*owner, _forcedTargetGuid))
             {
-                if (forced->IsAlive() && owner->IsValidAttackTarget(forced))
+                if (std::ranges::find(enemies, forced) != enemies.end())
                     return forced;
             }
         }
 
         if (enemies.empty())
             return nullptr;
+
+        if (Unit* victim = owner->GetVictim(); std::ranges::find(enemies, victim) != enemies.end())
+            return victim;
 
         // 2. Owner's currently selected hostile target (if in combat list)
         if (Unit* ownerTarget = owner->GetSelectedUnit())
@@ -523,23 +531,7 @@ namespace NorthgateAssist
                 return ownerTarget;
         }
 
-        // 3. Main Tank's current victim
-        for (AssistMember const& member : _members)
-        {
-            if (member.isMainTank)
-            {
-                if (Creature* tank = ObjectAccessor::GetCreature(*owner, member.guid))
-                {
-                    if (Unit* tankVictim = tank->GetVictim())
-                    {
-                        if (std::find(enemies.begin(), enemies.end(), tankVictim) != enemies.end())
-                            return tankVictim;
-                    }
-                }
-            }
-        }
-
-        // 4. Closest combat enemy to requester (or owner)
+        // 3. Closest combat enemy to requester (or owner)
         WorldObject const* refObj = requester ? static_cast<WorldObject const*>(requester) : static_cast<WorldObject const*>(owner);
         Unit* best = nullptr;
         float bestDist = 1e9f;
@@ -655,8 +647,7 @@ namespace NorthgateAssist
         if (!owner || !owner->IsInWorld())
             return;
 
-        ProcessRespawns(owner);
-        CleanupInvalidMembers(owner);
+        MaintainMembers(owner);
         UpdateVirtualParty(owner);
 
         if (pushAddonState)
@@ -679,7 +670,7 @@ namespace NorthgateAssist
         if (!owner || !owner->IsInWorld())
             return;
 
-        if (!AssistManager::Instance().GetConfig().virtualParty || owner->GetGroup())
+        if (!owner->IsAlive() || !AssistManager::Instance().GetConfig().virtualParty || owner->GetGroup())
         {
             ClearVirtualParty(owner);
             return;
@@ -696,8 +687,8 @@ namespace NorthgateAssist
             if (member.guid == excludedGuid)
                 continue;
 
-            Creature const* bot = ObjectAccessor::GetCreature(*owner, member.guid);
-            if (bot && bot->IsInWorld() && !bot->IsDestroyedObject() && bot->IsAlive() && owner->HaveAtClient(bot))
+            Creature const* bot = GetMemberCreature(*owner, member.guid);
+            if (bot && bot->IsAlive() && owner->HaveAtClient(bot))
                 roster.push_back({ &member, bot });
         }
 
@@ -802,9 +793,7 @@ namespace NorthgateAssist
         uint32 respawnTotal = AssistManager::Instance().GetConfig().respawnSeconds;
         for (AssistMember const& member : _members)
         {
-            Creature* bot = ObjectAccessor::GetCreature(*owner, member.guid);
-            if (bot && !bot->IsInWorld())
-                bot = nullptr;
+            Creature* bot = GetMemberCreature(*owner, member.guid);
             bool alive = bot && bot->IsAlive();
             uint32 respawnLeft = member.respawnAt > now ? (member.respawnAt - now + 999) / 1000 : 0;
             std::string name = bot ? bot->GetName() : GetSpecProfile(member.spec).displayName;

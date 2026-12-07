@@ -251,7 +251,7 @@ HealInfo::HealInfo(Unit* healer, Unit* target, uint32 heal, SpellInfo const* spe
     : _healer(healer), _target(target), _heal([&]
       {
           if (UnitAI* ai = healer ? healer->GetAI() : nullptr)
-              ai->ModifyHealDone(target, heal);
+              ai->ModifyHealDone(target, heal, spellInfo);
           return heal;
       }()), _originalHeal(_heal), _effectiveHeal(0), _absorb(0), _spellInfo(spellInfo), _schoolMask(schoolMask), _hitMask(0)
 {

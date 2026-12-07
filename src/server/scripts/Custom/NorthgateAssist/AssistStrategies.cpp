@@ -117,50 +117,46 @@ namespace NorthgateAssist::Strategies
             }
             return false;
         }
-
-        // Enemies that are not attacking a tank, the most dangerous first (hitting the healer / owner)
-        std::vector<Unit*> FindLooseEnemies(Creature* me, AssistSquad const& squad, Player* owner, std::vector<Unit*> const& enemies)
-        {
-            std::vector<std::pair<int32, Unit*>> loose;
-            for (Unit* enemy : enemies)
-            {
-                if (!enemy || !enemy->IsAlive())
-                    continue;
-                Unit* victim = enemy->GetVictim();
-                if (!victim || victim == me || IsTankMember(squad, victim))
-                    continue;
-
-                int32 priority = 1;
-                if (AssistMember const* m = squad.FindMember(victim->GetGUID()))
-                    priority = m->role == AssistRole::Healer ? 3 : 1;
-                else if (victim == owner)
-                    priority = 2;
-
-                loose.emplace_back(priority, enemy);
-            }
-
-            std::stable_sort(loose.begin(), loose.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
-
-            std::vector<Unit*> result;
-            for (auto const& [prio, unit] : loose)
-                result.push_back(unit);
-            return result;
-        }
     }
 
-    void ExecuteTankStrategy(AssistBotAI& bot, AssistSquad& squad, Player* owner, std::vector<Unit*> const& enemies)
+    Unit* SelectTankTarget(AssistBotAI const& bot, AssistSquad const& squad, Player* owner, std::vector<Unit*> const& enemies)
     {
         Creature* me = bot.GetBot();
-        if (!me || enemies.empty())
-            return;
+        Unit* loose = nullptr;
+        int32 bestPriority = 0;
+        for (Unit* enemy : enemies)
+        {
+            Unit const* victim = enemy->GetVictim();
+            if (victim == me || IsTankMember(squad, victim))
+                continue;
 
-        AssistMember const* selfMember = squad.FindMember(me->GetGUID());
-        bool isMainTank = !selfMember || selfMember->isMainTank;
+            AssistMember const* member = victim ? squad.FindMember(victim->GetGUID()) : nullptr;
+            int32 priority = member && member->role == AssistRole::Healer ? 3 : victim == owner ? 2 : 1;
+            if (!loose || priority > bestPriority || (priority == bestPriority && me->GetDistance(enemy) < me->GetDistance(loose)))
+            {
+                loose = enemy;
+                bestPriority = priority;
+            }
+        }
+
+        if (loose)
+            return loose;
+        if (AssistMember const* self = squad.FindMember(me->GetGUID()); self && !self->isMainTank)
+            for (Unit* enemy : enemies)
+                if (enemy->GetVictim() == me)
+                    return enemy;
+        return squad.GetPriorityTarget(owner, me, enemies);
+    }
+
+    void ExecuteTankStrategy(AssistBotAI& bot, AssistSquad& squad, Unit* target, std::vector<Unit*> const& enemies)
+    {
+        Creature* me = bot.GetBot();
+        if (!target)
+            return;
 
         auto rotation = GetAssistRotation(bot.GetSpec(), me->GetLevel());
         uint32 nearbyCount = Tactics::CountEnemiesNear(me, enemies, 8.0f);
 
-        // 1. Defensives: Last Stand / Shield Wall when low, Ignore Pain / Shield Block kept up while tanking
         if ((!me->getAttackers().empty() || me->GetHealthPct() < 50.0f) &&
             TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, nearbyCount))
             return;
@@ -169,46 +165,11 @@ namespace NorthgateAssist::Strategies
             TrySpell(bot, squad, *rotation, AssistSpellKind::HealEmergency, me, nearbyCount))
             return;
 
-        // 2. Chase loose enemies while the tank's taunt recovers.
-        std::vector<Unit*> loose = FindLooseEnemies(me, squad, owner, enemies);
-        Unit* target = nullptr;
-        if (!loose.empty())
-        {
-            target = loose.front();
-            if (TryGapCloser(bot, squad, *rotation, target, nearbyCount))
-                return;
-        }
-
-        // 3. Interrupt dangerous casts
-        if (TryUtility(bot, squad, *rotation, AssistSpellKind::Interrupt, enemies, nearbyCount, Tactics::FindInterruptibleTarget))
+        if (TryGapCloser(bot, squad, *rotation, target, nearbyCount) ||
+            TryUtility(bot, squad, *rotation, AssistSpellKind::Interrupt, enemies, nearbyCount, Tactics::FindInterruptibleTarget))
             return;
 
-        // 4. Target selection: off-tank takes adds the main tank does not hold; main tank holds the priority target
-        if (!target && !isMainTank && enemies.size() > 1)
-        {
-            for (Unit* enemy : enemies)
-            {
-                Unit* victim = enemy->GetVictim();
-                AssistMember const* vMem = victim ? squad.FindMember(victim->GetGUID()) : nullptr;
-                if (!vMem || !vMem->isMainTank)
-                {
-                    target = enemy;
-                    break;
-                }
-            }
-        }
-        if (!target)
-            target = squad.GetPriorityTarget(owner, me, enemies);
-        if (!target)
-            return;
-
-        me->Attack(target, true);
-        Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
-
-        if (TryGapCloser(bot, squad, *rotation, target, nearbyCount))
-            return;
-
-        // 5. Offensive cooldowns (Avatar, Demoralizing Shout on packs)
+        // Use offensive cooldowns before damaging abilities.
         if (TryCooldown(bot, squad, *rotation, target, nearbyCount))
             return;
 
@@ -228,7 +189,7 @@ namespace NorthgateAssist::Strategies
         bool stageFour = UsesStageFourCombat(bot.GetSpec());
         float triageRange = bot.GetSpec() == AssistSpec::EvokerPreservation ? 25.0f : 40.0f;
 
-        // 0. Out-of-combat resurrection & buffs
+        // Out-of-combat resurrection takes priority over triage.
         if (enemies.empty())
         {
             for (AssistSpellDef const& def : *rotation)
@@ -236,9 +197,6 @@ namespace NorthgateAssist::Strategies
                     for (Unit* ally : allies)
                         if (ally && !ally->IsAlive() && bot.CastAssistSpell(def, ally, &squad, 0))
                             return;
-
-            if (!holyPaladin && owner && owner->IsAlive() && TrySpell(bot, squad, *rotation, AssistSpellKind::Buff, owner, 0))
-                return;
         }
         else if (TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, enemyCount))
             return;
@@ -255,7 +213,7 @@ namespace NorthgateAssist::Strategies
         for (Unit* ally : allies)
         {
             if (!ally || !ally->IsAlive() || !me->IsWithinDistInMap(ally, triageRange) ||
-                (stageFour && (!me->IsWithinLOSInMap(ally) || !me->IsValidAssistTarget(ally))))
+                !me->IsWithinLOSInMap(ally) || !me->IsValidAssistTarget(ally))
                 continue;
 
             uint32 maxHp = std::max<uint32>(1, ally->GetMaxHealth());
@@ -355,10 +313,14 @@ namespace NorthgateAssist::Strategies
                 return;
         }
 
+        if (enemies.empty() && !holyPaladin && owner && owner->IsAlive() &&
+            TrySpell(bot, squad, *rotation, AssistSpellKind::Buff, owner, 0))
+            return;
+
         // 6. Idle combat GCD -> assist with light DPS & maintain safe ranged position
         if (!enemies.empty())
         {
-            if (Unit* target = squad.GetPriorityTarget(owner, me))
+            if (Unit* target = squad.GetPriorityTarget(owner, me, enemies))
             {
                 if ((holyPaladin && me->GetLevel() < 5) || bot.GetSpec() == AssistSpec::MonkMistweaver)
                 {
@@ -366,20 +328,19 @@ namespace NorthgateAssist::Strategies
                         me->GetMotionMaster()->MoveChase(target);
                 }
                 else
-                    Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
+                    Tactics::UpdateCombatPositioning(me, target, bot.GetProfile());
                 TryDamage(bot, squad, *rotation, target, Tactics::CountEnemiesNear(target, enemies, 10.0f));
             }
         }
     }
 
-    void ExecuteDpsStrategy(AssistBotAI& bot, AssistSquad& squad, Player* owner, std::vector<Unit*> const& enemies)
+    void ExecuteDpsStrategy(AssistBotAI& bot, AssistSquad& squad, Unit* target, std::vector<Unit*> const& enemies)
     {
         Creature* me = bot.GetBot();
         if (!me || enemies.empty())
             return;
 
         auto rotation = GetAssistRotation(bot.GetSpec(), me->GetLevel());
-        Unit* target = squad.GetPriorityTarget(owner, me);
         bool melee = bot.GetProfile().role == AssistRole::MeleeDps;
         uint32 nearbyCount = Tactics::CountEnemiesNear(me, enemies, 8.0f);
         uint32 clusterCount = melee ? nearbyCount : Tactics::CountEnemiesNear(target, enemies, 10.0f);
@@ -391,10 +352,7 @@ namespace NorthgateAssist::Strategies
         if (bot.IsStealthed() && target && melee && bot.GetProfile().dataBacked &&
             !me->IsWithinMeleeRange(target) && std::ranges::any_of(*rotation, [me](AssistSpellDef const& def)
             { return def.opener && me->GetLevel() >= def.minLevel; }))
-        {
-            Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
             return;
-        }
 
         // 1. Self defensive if low HP
         if (TrySpell(bot, squad, *rotation, AssistSpellKind::Defensive, me, nearbyCount))
@@ -407,12 +365,8 @@ namespace NorthgateAssist::Strategies
         if (!target)
             return;
 
-        if (melee)
-        {
-            me->Attack(target, true);
-            if (TryGapCloser(bot, squad, *rotation, target, clusterCount))
-                return;
-        }
+        if (melee && TryGapCloser(bot, squad, *rotation, target, clusterCount))
+            return;
 
         if (bot.WantsCloseRange(clusterCount))
         {
@@ -421,8 +375,8 @@ namespace NorthgateAssist::Strategies
             if (!me->IsWithinDistInMap(target, 5.0f))
                 me->GetMotionMaster()->MoveChase(target, 3.0f);
         }
-        else
-            Tactics::UpdateCombatPositioning(me, target, bot.GetProfile(), bot.GetFormationSlot());
+        else if (!melee)
+            Tactics::UpdateCombatPositioning(me, target, bot.GetProfile());
 
         if (TryCooldown(bot, squad, *rotation, target, clusterCount))
             return;

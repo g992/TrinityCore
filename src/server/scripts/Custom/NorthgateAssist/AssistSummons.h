@@ -86,7 +86,7 @@ namespace NorthgateAssist
         bool _zonePetIndexReady = false;
         ObjectGuid::LowType _petSpawn = 0;
         ObjectGuid::LowType _secondBeastSpawn = 0;
-        std::optional<PhaseShift> _ownerPhase;
+        std::optional<PhaseShift> _beastSelectionPhase;
         uint32 _retryMs = 0;
         uint32 _secondRetryMs = 0;
         uint32 _petSwingMs = 0;

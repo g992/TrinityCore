@@ -29,15 +29,15 @@ namespace NorthgateAssist
     public:
         explicit AssistBotAI(Creature* creature);
 
-        void BindToSquad(ObjectGuid ownerGuid, AssistSpec spec, uint8 formationSlot, uint32 previousBeast = 0);
+        void BindToSquad(uint8 formationSlot, uint32 previousBeast);
         void SyncWithOwner(Player* owner);
         void OnOwnerZoneChanged(Player const& owner, uint32 zone);
+        bool Revive();
         void ClearSummons() { _summons.Clear(); }
 
         Creature* GetBot() const { return me; }
         AssistSpec GetSpec() const { return _spec; }
         AssistSpecProfile const& GetProfile() const { return GetSpecProfile(_spec); }
-        uint8 GetFormationSlot() const { return _formationSlot; }
         void SetFormationSlot(uint8 slot) { _formationSlot = slot; }
         ObjectGuid GetOwnerGuid() const { return _ownerGuid; }
 
@@ -47,17 +47,14 @@ namespace NorthgateAssist
 
         bool CastAssistSpell(AssistSpellDef const& def, Unit* target, AssistSquad* squad, uint32 enemyCount);
 
-        // Threat helper for tanks: roughly what one GCD of damage is worth
-        uint32 ComputeBasePower() const { return static_cast<uint32>(_abilityDamage); }
-
         // Damage/heal override hooks (called from the module's UnitScript)
         void ResolveSpellDamage(Unit const* victim, SpellInfo const* spellInfo, int32& damage) const;
         void ResolvePeriodicDamage(uint32& damage) const;
-        void ResolveHeal(Unit const* receiver, uint32& gain) const;
         AssistPassiveModifiers GetPassiveModifiers() const;
         bool IsTank() const { return GetProfile().role == AssistRole::Tank; }
 
         // ScriptedAI overrides
+        void InitializeAI() override;
         void Reset() override;
         void UpdateAI(uint32 diff) override;
         void OnSpellCast(SpellInfo const* spell) override;
@@ -71,7 +68,7 @@ namespace NorthgateAssist
         void SpellHitTarget(WorldObject* target, SpellInfo const* spell) override;
         void DamageDealt(Unit* victim, uint32& damage, DamageEffectType type) override;
         void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType type, SpellInfo const* spellInfo) override;
-        void ModifyHealDone(Unit const* receiver, uint32& amount) override;
+        void ModifyHealDone(Unit const* receiver, uint32& amount, SpellInfo const* spell) override;
         void JustDied(Unit* killer) override;
         void OnDespawn() override;
         void MoveInLineOfSight(Unit* /*who*/) override { } // Never auto-aggro passively
@@ -79,7 +76,9 @@ namespace NorthgateAssist
     private:
         void RemoveFromOwnerVirtualParty();
         void TickCooldowns(uint32 diff);
-        void CheckTankAggro(AssistSquad const& squad, Player const* owner, std::vector<Unit*> const& enemies);
+        void CheckTankAggro(AssistSquad const& squad, Unit* preferred, std::vector<Unit*> const& enemies);
+        void UpdateHealthRegen(uint32 diff);
+        void ResolveHeal(Unit const* receiver, uint32& gain, SpellInfo const* spell) const;
         bool UpdateStealth(Player* owner, bool ownerEngaged);
         void EnterStealth();
         void LeaveStealth();
@@ -136,6 +135,7 @@ namespace NorthgateAssist
         uint8 _formationSlot = 0;
 
         uint32 _reactionTimer = 0;
+        uint32 _healthRegenTimer = 0;
         uint32 _gcdTimer = 0;
         uint32 _moveTimer = 0;
         uint32 _avoidTimer = 0;
@@ -148,6 +148,7 @@ namespace NorthgateAssist
         bool _formEquipmentHidden = false;
         uint32 _formSpell = 0;
         std::array<uint32, 3> _outfitItems{};
+        std::array<uint32, 3> _templateItems{};
 
         // Pending real cast: its hits are replaced by these balanced amounts
         uint32 _pendingSpellId = 0;

@@ -692,6 +692,8 @@ void ThreatManager::RegisterForAIUpdate(ObjectGuid const& guid)
 
     // modifiers by effect school
     ThreatManager const& victimMgr = victim->GetThreatManager();
+    if (threat > 0.0f)
+        threat *= victimMgr._generatedThreatMultiplier;
     SpellSchoolMask const mask = spell ? spell->GetSchoolMask() : SPELL_SCHOOL_MASK_NORMAL;
     switch (mask)
     {

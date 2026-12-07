@@ -1,4 +1,5 @@
 #include "AssistSummons.h"
+#include "AssistTactics.h"
 #include "Creature.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
@@ -114,19 +115,6 @@ namespace NorthgateAssist
 
             // Built-in faction rows also cover a missing table or invalid database overrides.
             return owner.GetTeamId() == TEAM_HORDE ? 3098 : 299;
-        }
-
-        bool SamePhase(PhaseShift const& left, PhaseShift const& right)
-        {
-            auto sameFlags = [](PhaseShift::PhaseRef const& lhs, PhaseShift::PhaseRef const& rhs)
-            {
-                return lhs.Id == rhs.Id && lhs.Flags == rhs.Flags;
-            };
-            auto mapId = [](auto const& map) { return map.first; };
-            return left.GetPersonalGuid() == right.GetPersonalGuid() &&
-                left.CanSee(PhasingHandler::GetEmptyPhaseShift()) == right.CanSee(PhasingHandler::GetEmptyPhaseShift()) &&
-                std::ranges::equal(left.GetPhases(), right.GetPhases(), sameFlags) &&
-                std::ranges::equal(left.GetVisibleMapIds(), right.GetVisibleMapIds(), {}, mapId, mapId);
         }
 
         uint32 GetZonePetTerrain(Player const& player)
@@ -581,7 +569,7 @@ namespace NorthgateAssist
         _zonePetIndexReady = false;
         _petSpawn = 0;
         _secondBeastSpawn = 0;
-        _ownerPhase.reset();
+        _beastSelectionPhase.reset();
     }
 
     void AssistSummons::ClearTimed()
@@ -658,29 +646,16 @@ namespace NorthgateAssist
             return;
         }
 
-        bool phaseChanged = !_ownerPhase || !SamePhase(*_ownerPhase, owner.GetPhaseShift());
-        if (phaseChanged)
-        {
-            _ownerPhase = owner.GetPhaseShift();
-            if (!SamePhase(_companion->GetPhaseShift(), owner.GetPhaseShift()))
-            {
-                PhasingHandler::InheritPhaseShift(_companion, &owner);
-                _companion->UpdateObjectVisibility();
-            }
-            for (ObjectGuid guid : { _pet, _guardian })
-                if (Creature* summon = Get(guid))
-                {
-                    static_cast<AssistSummonAI*>(summon->AI())->CancelStrike();
-                    PhasingHandler::InheritPhaseShift(summon, &owner);
-                    summon->UpdateObjectVisibility();
-                }
-        }
+        for (ObjectGuid guid : { _pet, _guardian })
+            if (Creature* summon = Get(guid); summon && Tactics::SyncPhase(*summon, owner))
+                static_cast<AssistSummonAI*>(summon->AI())->CancelStrike();
 
         if (zoneBeast)
         {
             uint32 terrain = GetZonePetTerrain(owner);
             uint32 grid = Trinity::ComputeGridCoord(owner.GetPositionX(), owner.GetPositionY()).GetId();
             bool zoneChanged = _map != owner.GetMapId() || _zone != zone || _terrain != terrain;
+            bool phaseChanged = !_beastSelectionPhase || !Tactics::SamePhase(*_beastSelectionPhase, owner.GetPhaseShift());
             // Exotic Beasts (53270) is a level-10 Beast Mastery specialization grant.
             bool allowExotic = profile.spec == AssistSpec::HunterBeastMastery && _companion->GetLevel() >= 10;
             bool indexReady = ZonePetState == ZonePetIndexState::Ready;
@@ -707,6 +682,7 @@ namespace NorthgateAssist
                 _terrain = terrain;
                 _allowExotic = allowExotic;
                 _zonePetIndexReady = indexReady;
+                _beastSelectionPhase = owner.GetPhaseShift();
             }
 
             // Beastly Companion uses the secondary slot for a second local beast.
@@ -807,7 +783,7 @@ namespace NorthgateAssist
         auto validate = [&](ObjectGuid& guid)
         {
             if (Creature* summon = Get(guid); !summon || !summon->IsAlive() || !owner.IsAlive() ||
-                !SamePhase(summon->GetPhaseShift(), owner.GetPhaseShift()) || !_companion->IsWithinDistInMap(summon, LEASH))
+                !Tactics::SamePhase(summon->GetPhaseShift(), owner.GetPhaseShift()) || !_companion->IsWithinDistInMap(summon, LEASH))
                 Remove(guid);
         };
         if (_timedGuardian)
