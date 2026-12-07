@@ -15,7 +15,6 @@
 
 #include "AssistBotAI.h"
 #include "AssistManager.h"
-#include "AssistPairing.h"
 #include "GameTime.h"
 #include "AssistSquad.h"
 #include "AssistStrategies.h"
@@ -234,13 +233,18 @@ namespace NorthgateAssist
             me->SetImmuneToAll(false);
             me->SetRegenerateHealth(false);
             me->GetThreatManager().SetGeneratedThreatMultiplier(IsTank() ? 10.0f : 1.0f);
+            _templateDisplayId = me->GetNativeDisplayId();
             for (uint32 slot = 0; slot < _outfitItems.size(); ++slot)
-                _templateItems[slot] = me->GetVirtualItemId(slot);
+                _templateItems[slot] = { me->GetVirtualItemId(slot), me->GetVirtualItemAppearanceMod(slot) };
         }
 
         ScriptedAI::InitializeAI();
-        if (!_ownerGuid.IsEmpty())
+        if (owner && !_ownerGuid.IsEmpty())
+        {
             SyncWithOwner(owner);
+            if (IsEvoker(_spec))
+                MaintainEvokerDisplay(false);
+        }
     }
 
     void AssistBotAI::BindToSquad(uint8 formationSlot, uint32 previousBeast)
@@ -331,58 +335,6 @@ namespace NorthgateAssist
         ApplyLevelAppearance(me->GetLevel());
         me->SetFullHealth();
         return true;
-    }
-
-    void AssistBotAI::ApplyLevelAppearance(uint8 level)
-    {
-        if (_appearanceLevel == level)
-            return;
-        _appearanceLevel = level;
-
-        std::optional<AssistAppearance> look = AssistPairing::Instance().PickAppearance(_spec, level, me->GetGUID().GetCounter());
-        if (look && look->displayId && me->GetNativeDisplayId() != look->displayId)
-        {
-            me->SetDisplayId(look->displayId, true);
-            me->RestoreDisplayId();
-        }
-
-        _outfitItems = _templateItems;
-        if (look)
-            std::ranges::copy(look->items, _outfitItems.begin());
-        if (!_outfitItems[0] && !_outfitItems[1] && !_outfitItems[2] && _spec != AssistSpec::DruidFeral)
-            _outfitItems = _templateItems;
-
-        bool rangedHunter = _spec == AssistSpec::HunterBeastMastery || _spec == AssistSpec::HunterMarksmanship;
-        if (rangedHunter)
-        {
-            auto isRangedWeapon = [](uint32 id)
-            {
-                ItemEntry const* item = sItemStore.LookupEntry(id);
-                return item && item->ClassID == ITEM_CLASS_WEAPON &&
-                    (item->SubclassID == ITEM_SUBCLASS_WEAPON_BOW || item->SubclassID == ITEM_SUBCLASS_WEAPON_GUN ||
-                     item->SubclassID == ITEM_SUBCLASS_WEAPON_CROSSBOW);
-            };
-            uint32 ranged = _outfitItems[2];
-            if (!isRangedWeapon(ranged))
-                ranged = isRangedWeapon(_outfitItems[0]) ? _outfitItems[0] : 34281;
-            _outfitItems = { 0, 0, ranged };
-        }
-        else if (_spec == AssistSpec::HunterSurvival)
-            _outfitItems[2] = 0;
-        else if (_spec == AssistSpec::WarriorProtection || _spec == AssistSpec::PaladinProtection)
-        {
-            ItemEntry const* mainHand = sItemStore.LookupEntry(_outfitItems[0]);
-            if (!mainHand || mainHand->ClassID != ITEM_CLASS_WEAPON ||
-                (mainHand->InventoryType != INVTYPE_WEAPON && mainHand->InventoryType != INVTYPE_WEAPONMAINHAND))
-                _outfitItems[0] = 12944;
-            ItemEntry const* offHand = sItemStore.LookupEntry(_outfitItems[1]);
-            if (!offHand || offHand->InventoryType != INVTYPE_SHIELD)
-                _outfitItems[1] = 143;
-        }
-
-        me->SetSheath(rangedHunter ? SHEATH_STATE_RANGED : SHEATH_STATE_MELEE);
-        for (uint32 slot = 0; slot < _outfitItems.size(); ++slot)
-            me->SetVirtualItem(slot, _formEquipmentHidden ? 0 : _outfitItems[slot]);
     }
 
     void AssistBotAI::Reset()
@@ -1537,6 +1489,7 @@ namespace NorthgateAssist
 
     void AssistBotAI::UpdateAI(uint32 diff)
     {
+        RefreshOutfitVisuals();
         TickCooldowns(diff);
         if (IsEvoker(_spec))
             TickEvoker(diff);

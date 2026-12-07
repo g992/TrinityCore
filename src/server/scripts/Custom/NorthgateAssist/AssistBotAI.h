@@ -5,8 +5,10 @@
 #ifndef NORTHGATE_ASSIST_BOT_AI_H
 #define NORTHGATE_ASSIST_BOT_AI_H
 
+#include "AssistOutfit.h"
 #include "AssistSummons.h"
 #include "AssistTypes.h"
+#include "CreatureComponentedAppearance.h"
 #include "ObjectGuid.h"
 #include "ScriptedCreature.h"
 #include <array>
@@ -24,7 +26,7 @@ namespace NorthgateAssist
 {
     class AssistSquad;
 
-    class AssistBotAI : public ScriptedAI
+    class AssistBotAI : public ScriptedAI, public CreatureComponentedAppearance
     {
     public:
         explicit AssistBotAI(Creature* creature);
@@ -55,6 +57,7 @@ namespace NorthgateAssist
 
         // ScriptedAI overrides
         void InitializeAI() override;
+        bool BuildComponentedAppearance(WorldPackets::Spells::MirrorImageComponentedData& data) const override;
         void Reset() override;
         void UpdateAI(uint32 diff) override;
         void OnSpellCast(SpellInfo const* spell) override;
@@ -93,7 +96,6 @@ namespace NorthgateAssist
         void ResetStageFour();
         void TickStageFour(uint32 diff);
         void MaintainForm(bool inCombat, bool ownerHidden);
-        void SetFormEquipment(bool hidden);
         bool CanUseStageFourResource(uint32 spellId, Unit const* target);
         void OnStageFourCast(uint32 spellId);
         void OnStageFourHit(Unit const* target, uint32 spellId);
@@ -123,6 +125,7 @@ namespace NorthgateAssist
         void PlaySpellVisual(SpellInfo const* spellInfo, Unit* target, bool melee);
         bool TryRealCast(AssistSpellDef const& def, SpellInfo const* spellInfo, Unit* target, uint32 pendingDamage, uint32 pendingHeal, uint32 enemyCount = 0);
         void ApplyLevelAppearance(uint8 level);
+        void RefreshOutfitVisuals(bool outfitChanged = false);
         uint32 DealScaledDamage(Unit* target, uint32 amount, SpellInfo const* spellInfo);
         void DealScaledHeal(Unit* target, uint32 amount, SpellInfo const* spellInfo, AssistSquad* squad);
         void ApplyAtonement(uint32 damageDone, AssistSquad* squad);
@@ -147,8 +150,12 @@ namespace NorthgateAssist
         uint8 _appearanceLevel = 0;
         bool _formEquipmentHidden = false;
         uint32 _formSpell = 0;
-        std::array<uint32, 3> _outfitItems{};
-        std::array<uint32, 3> _templateItems{};
+        uint32 _templateDisplayId = 0;
+        uint32 _outfitBodyDisplayId = 0;
+        uint32 _componentedDisplayId = 0;
+        std::array<AssistWeaponAppearance, 3> _outfitItems{};
+        std::array<AssistWeaponAppearance, 3> _templateItems{};
+        AssistOutfit _outfit;
 
         // Pending real cast: its hits are replaced by these balanced amounts
         uint32 _pendingSpellId = 0;

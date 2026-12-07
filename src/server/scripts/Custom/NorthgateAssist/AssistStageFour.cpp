@@ -227,15 +227,6 @@ namespace NorthgateAssist
         return nullptr;
     }
 
-    void AssistBotAI::SetFormEquipment(bool hidden)
-    {
-        if (_formEquipmentHidden == hidden)
-            return;
-        _formEquipmentHidden = hidden;
-        for (uint32 slot = 0; slot < _outfitItems.size(); ++slot)
-            me->SetVirtualItem(slot, hidden ? 0 : _outfitItems[slot]);
-    }
-
     void AssistBotAI::MaintainForm(bool inCombat, bool ownerHidden)
     {
         if (GetProfile().formPolicy == AssistFormPolicy::None)
@@ -245,6 +236,7 @@ namespace NorthgateAssist
                 me->RemoveAurasDueToSpell(_formSpell);
                 _formSpell = 0;
                 me->RestoreDisplayId();
+                RefreshOutfitVisuals();
                 _starSouls = 0;
             }
             return;
@@ -261,7 +253,7 @@ namespace NorthgateAssist
                     if (effect.IsAura(SPELL_AURA_MOD_SHAPESHIFT) && me->AddAura(info, 1u << effect.EffectIndex, me))
                     {
                         _formSpell = form;
-                        SetFormEquipment(true);
+                        RefreshOutfitVisuals();
                         break;
                     }
             _classAuraTimer = 1000;
@@ -271,7 +263,7 @@ namespace NorthgateAssist
             me->RemoveAurasDueToSpell(_formSpell);
             _formSpell = 0;
             me->RestoreDisplayId();
-            SetFormEquipment(false);
+            RefreshOutfitVisuals();
         }
     }
 
@@ -282,7 +274,7 @@ namespace NorthgateAssist
         if (_formSpell)
             me->RemoveAurasDueToSpell(_formSpell);
         _formSpell = 0;
-        SetFormEquipment(false);
+        RefreshOutfitVisuals();
         LeaveStealth();
         if (_spec == AssistSpec::DruidBalance)
         {
@@ -833,6 +825,7 @@ namespace NorthgateAssist
         aura->SetMaxDuration(duration);
         aura->SetDuration(duration);
         _formSpell = form;
+        RefreshOutfitVisuals();
         PlaySpellVisual(spell, me, false);
         if (devourer)
         {

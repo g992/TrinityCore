@@ -3,6 +3,7 @@
  */
 
 #include "AssistManager.h"
+#include "AssistOutfit.h"
 #include "AssistSummons.h"
 #include "AssistPairing.h"
 #include "Chat.h"
@@ -54,7 +55,10 @@ namespace NorthgateAssist
         LoadAssistDefaultPets();
 
         if (reportCatalog)
+        {
+            LoadAssistOutfits();
             LogAssistCatalog(AssistPairing::Instance().CountMissingPairings());
+        }
 
         for (ObjectGuid guid : _uiSubscribers)
             if (Player* player = ObjectAccessor::FindConnectedPlayer(guid))

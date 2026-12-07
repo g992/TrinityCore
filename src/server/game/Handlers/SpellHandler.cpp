@@ -20,6 +20,8 @@
 #include "AreaTriggerPackets.h"
 #include "CollectionMgr.h"
 #include "Common.h"
+#include "CreatureAI.h"
+#include "CreatureComponentedAppearance.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "GameObject.h"
@@ -462,6 +464,19 @@ void WorldSession::HandleSpellClick(WorldPackets::Spells::SpellClick& spellClick
     unit->HandleSpellClick(_player);
 }
 
+CreatureComponentedAppearance::~CreatureComponentedAppearance() = default;
+
+bool CreatureComponentedAppearance::BroadcastComponentedAppearance(Creature const& creature) const
+{
+    WorldPackets::Spells::MirrorImageComponentedData data;
+    if (!BuildComponentedAppearance(data))
+        return false;
+
+    // Viewers that already know the creature can have cached its previous armor.
+    creature.SendMessageToSet(data.Write(), false);
+    return true;
+}
+
 void WorldSession::HandleMirrorImageDataRequest(WorldPackets::Spells::GetMirrorImageData& getMirrorImageData)
 {
     ObjectGuid guid = getMirrorImageData.UnitGUID;
@@ -470,6 +485,18 @@ void WorldSession::HandleMirrorImageDataRequest(WorldPackets::Spells::GetMirrorI
     Unit* unit = ObjectAccessor::GetUnit(*_player, guid);
     if (!unit)
         return;
+
+    if (Creature* creature = unit->ToCreature(); creature && unit->HasUnitFlag2(UNIT_FLAG2_MIRROR_IMAGE) &&
+        _player->HaveAtClient(unit))
+        if (auto const* appearance = dynamic_cast<CreatureComponentedAppearance const*>(creature->AI()))
+        {
+            WorldPackets::Spells::MirrorImageComponentedData data;
+            if (appearance->BuildComponentedAppearance(data))
+            {
+                SendPacket(data.Write());
+                return;
+            }
+        }
 
     if (!unit->HasAuraType(SPELL_AURA_CLONE_CASTER))
         return;

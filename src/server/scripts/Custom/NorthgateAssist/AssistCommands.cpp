@@ -4,6 +4,7 @@
 
 #include "AssistBotAI.h"
 #include "AssistManager.h"
+#include "AssistOutfit.h"
 #include "AssistPairing.h"
 #include "AssistSquad.h"
 #include "AssistSummons.h"
@@ -41,6 +42,7 @@ namespace
 
         void OnStartup() override
         {
+            LoadAssistOutfits();
             LogAssistCatalog(AssistPairing::Instance().CountMissingPairings());
             StartAssistZonePetIndex();
         }

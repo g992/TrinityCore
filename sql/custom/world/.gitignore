@@ -7,3 +7,5 @@
 !northgate_fixes_bugfix.sql
 !northgate_assist_stage5.sql
 !northgate_assist_spawn_equipment.sql
+!northgate_assist_outfit.sql
+!northgate_assist_outfit.md

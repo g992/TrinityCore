@@ -210,6 +210,7 @@ namespace NorthgateAssist
         if (_inVisage)
             me->RestoreDisplayId();
         _inVisage = false;
+        RefreshOutfitVisuals();
     }
 
     void AssistBotAI::MaintainEvokerDisplay(bool inCombat)
@@ -225,6 +226,7 @@ namespace NorthgateAssist
             me->SetDisplayId(VisageDisplay(_spec));
             _inVisage = true;
         }
+        RefreshOutfitVisuals();
     }
 
     void AssistBotAI::TickEvoker(uint32 diff)
