@@ -29,7 +29,7 @@ enum DarkmaulCitadelDataTypes
 {
     // Encounters
     DATA_TUNK     = 0,
-    DATA_RAVNYR   = 1,
+    DATA_KALECGOS = 1,
 
     DATA_GORGROTH
 };
@@ -39,7 +39,7 @@ enum DarkmaulCitadelCreatureIds
     // Bosses
     BOSS_TUNK     = 157300,
     BOSS_GORGROTH = 156814,
-    BOSS_RAVNYR   = 156501
+    NPC_KALECGOS  = 156501
 };
 
 enum DarkmaulCitadelGameObjectIds

@@ -23,7 +23,7 @@ static constexpr ObjectData creatureData[] =
 {
     { BOSS_TUNK,     DATA_TUNK     },
     { BOSS_GORGROTH, DATA_GORGROTH },
-    { BOSS_RAVNYR,   DATA_RAVNYR   },
+    { NPC_KALECGOS,  DATA_KALECGOS },
 };
 
 static constexpr DoorData doorData[] =
@@ -33,8 +33,8 @@ static constexpr DoorData doorData[] =
 
 static constexpr DungeonEncounterData encounters[] =
 {
-    { DATA_TUNK,   {{ 2325 }} },
-    { DATA_RAVNYR, {{ 2326 }} }
+    { DATA_TUNK,     {{ 2325 }} },
+    { DATA_KALECGOS, {{ 2326 }} }
 };
 
 class instance_darkmaul_citadel : public InstanceMapScript
