@@ -12,4 +12,5 @@
 !northgate_quests_start.sql
 !northgate_quests_start_verify.sql
 !northgate_exiles_reach.sql
+!northgate_exiles_reach_fix1.sql
 !northgate_exiles_reach_verify.sql

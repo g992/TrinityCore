@@ -46,11 +46,11 @@ WHERE `id`=161666 AND `map`=2175 AND `PhaseId`=15017;
 SET @NorthgateObject := (SELECT COALESCE(MAX(`guid`),0) FROM `gameobject`);
 INSERT INTO `gameobject` (`guid`,`id`,`map`,`zoneId`,`areaId`,`PhaseId`,`position_x`,`position_y`,`position_z`,`orientation`,`rotation2`,`rotation3`,`state`,`animprogress`,`StringId`)
 WITH objects (`id`,`area`,`phase`,`x`,`y`,`z`,`o`,`role`) AS (
-    SELECT 327146,10528,0,430.5260314941406,-2487.46533203125,142.30130004882812,1.5873618125915527,'northgate_exiles_327146_0'
-    UNION ALL SELECT 327146,10528,0,481.75,-2452.32470703125,152.03143310546875,0.1265053153038025,'northgate_exiles_327146_1'
-    UNION ALL SELECT 327146,10528,0,465.7204895019531,-2508.295166015625,147.41041564941406,3.1572179794311523,'northgate_exiles_327146_2'
-    UNION ALL SELECT 327146,10528,0,552.9340209960938,-2513.6650390625,154.2525177001953,3.795985698699951,'northgate_exiles_327146_3'
-    UNION ALL SELECT 327146,10528,0,502.0,-2589.651123046875,155.43301391601562,1.9406803846359253,'northgate_exiles_327146_4'
+    SELECT 327146,10528,15356,430.5260314941406,-2487.46533203125,142.30130004882812,1.5873618125915527,'northgate_exiles_327146_0'
+    UNION ALL SELECT 327146,10528,15356,481.75,-2452.32470703125,152.03143310546875,0.1265053153038025,'northgate_exiles_327146_1'
+    UNION ALL SELECT 327146,10528,15356,465.7204895019531,-2508.295166015625,147.41041564941406,3.1572179794311523,'northgate_exiles_327146_2'
+    UNION ALL SELECT 327146,10528,15356,552.9340209960938,-2513.6650390625,154.2525177001953,3.795985698699951,'northgate_exiles_327146_3'
+    UNION ALL SELECT 327146,10528,15356,502.0,-2589.651123046875,155.43301391601562,1.9406803846359253,'northgate_exiles_327146_4'
 )
 SELECT @NorthgateObject + ROW_NUMBER() OVER (ORDER BY a.role),a.id,2175,10424,a.area,a.phase,a.x,a.y,a.z,a.o,
        SIN(a.o/2),COS(a.o/2),1,255,a.role
@@ -651,16 +651,16 @@ UPDATE `creature_template` SET `faction`=35 WHERE `entry`=245394 AND `faction`=0
 UPDATE `creature_template` SET `npcflag`=`npcflag`|2 WHERE `entry`=245394;
 SET @CGUID := (SELECT COALESCE(MAX(`guid`),0)+1 FROM `creature`);
 SET @CaptainAtReportCamp := EXISTS (SELECT 1 FROM `creature` WHERE `id`=245394 AND `map`=2175
- AND `PhaseId`=13832 AND ABS(`position_x`-179.73611450195312)<0.1
+ AND `PhaseId` IN (13832,13852) AND ABS(`position_x`-179.73611450195312)<0.1
  AND ABS(`position_y`+2285.69970703125)<0.1 AND ABS(`position_z`-81.93175506591797)<0.1);
 INSERT INTO `creature` (`guid`,`id`,`map`,`zoneId`,`areaId`,`spawnDifficulties`,`phaseUseFlags`,`PhaseId`,`PhaseGroup`,
  `terrainSwapMap`,`modelid`,`equipment_id`,`position_x`,`position_y`,`position_z`,`orientation`,
  `spawntimesecs`,`wander_distance`,`currentwaypoint`,`MovementType`,`StringId`,`VerifiedBuild`)
-SELECT @CGUID,245394,2175,10424,0,'0',0,13832,0,-1,0,0,
+SELECT @CGUID,245394,2175,10424,0,'0',0,13852,0,-1,0,0,
  179.73611450195312,-2285.69970703125,81.93175506591797,0.9936105012893677,
  120,0,0,0,'exiles_reach_harpy_report_captain_245394',71263
 WHERE NOT @CaptainAtReportCamp;
-UPDATE `creature` SET `StringId`='exiles_reach_harpy_report_captain_245394'
+UPDATE `creature` SET `PhaseId`=13852,`StringId`='exiles_reach_harpy_report_captain_245394'
 WHERE `id`=245394 AND `map`=2175 AND `PhaseId`=13832
  AND ABS(`position_x`-179.73611450195312)<0.1 AND ABS(`position_y`+2285.69970703125)<0.1
  AND ABS(`position_z`-81.93175506591797)<0.1
@@ -781,14 +781,12 @@ VALUES (24887,0,49526,'I can hold off the harpies. Can you break free?');
 -- Retain the broad Northgate entrance rule for Horde and add the corresponding
 -- Alliance rule at the zone level so all reward orders leave the givers visible.
 INSERT IGNORE INTO `phase_area` (AreaId,PhaseId,Comment)
-VALUES (10424,13811,'Alliance forward party at the Harpy Roost'),
-       (10424,13832,'Alliance report and pit return camp');
+VALUES (10424,13811,'Alliance forward party at the Harpy Roost');
 INSERT IGNORE INTO `conditions`
 (SourceTypeOrReferenceId,SourceGroup,SourceEntry,ElseGroup,ConditionTypeOrReference,ConditionValue1,ConditionValue2,Comment)
 VALUES
 (26,13811,10424,20,47,55196,74,'Alliance forward party once the Harpy Problem is accepted'),
 (26,13811,10424,20,47,55882,1,'Alliance forward party until Message to Base starts'),
-(26,13832,10424,20,47,55882,10,'Camp report from the Harpy Roost'),
 (26,15355,10424,20,47,59946,10,'Horde totems while Purge the Totems is active'),
 (26,13835,10424,20,47,55639,74,'Jaina remains available while the pit quest is active and afterward'),
 (26,15485,10424,20,47,59949,74,'Thrall remains available while the pit quest is active and afterward');
@@ -984,7 +982,7 @@ WITH actors (`id`,`map`,`zoneId`,`areaId`,`phase`,`x`,`y`,`z`,`o`,`flags`,`role`
     UNION ALL SELECT 156961,2175,10424,10530,13842,708,-1872,187,3.5,2,'northgate_exiles_jaina_terrace','0'
     UNION ALL SELECT 156941,2175,10424,10530,13842,705,-1874,187,3.8,2,'northgate_exiles_garrick_terrace','0'
     UNION ALL SELECT 156942,2175,10424,10530,13842,709,-1877,187,3.6,2,'northgate_exiles_henry_terrace','0'
-    UNION ALL SELECT 156954,2175,10424,10530,13847,706.6,-1867,187,3.5,3,'northgate_exiles_kelra_terrace','0'
+    UNION ALL SELECT 156965,2175,10424,10530,13847,706.6,-1867,187,3.5,3,'northgate_exiles_kelra_terrace','0'
     UNION ALL SELECT 167633,2175,10424,10530,15380,701,-1880,187,2.3,2,'northgate_exiles_thrall_terrace','0'
     UNION ALL SELECT 167630,2175,10424,10530,15380,705,-1877,187,3.6,2,'northgate_exiles_shuja_terrace','0'
     UNION ALL SELECT 167632,2175,10424,10530,15380,710,-1877,187,3.9,2,'northgate_exiles_breka_terrace','0'
@@ -1015,12 +1013,10 @@ INSERT IGNORE INTO `creature_queststarter` (`id`,`quest`) VALUES
 (156941,55981),
 (167596,59978),
 (156961,55990),
-(156941,55989),
 (156942,55988),
 (167633,59981),
 (167630,59980),
 (167632,59979),
-(156954,55992),
 (167183,59984),
 (156961,55991),
 (167675,59985),
@@ -1031,15 +1027,12 @@ INSERT IGNORE INTO `creature_questender` (`id`,`quest`) VALUES
 (167596,59975),
 (156961,55981),
 (167633,59978),
-(156954,55990),
-(156941,55989),
 (156942,55988),
 (167183,59981),
 (167630,59980),
 (167632,59979),
 (156961,55992),
 (167675,59984),
-(244496,55991),
 (244496,59985);
 
 INSERT IGNORE INTO `gameobject_queststarter` (`id`,`quest`) VALUES
@@ -1183,27 +1176,22 @@ INSERT IGNORE INTO `lfg_dungeon_template`
 (dungeonId,name,position_x,position_y,position_z,orientation,requiredItemLevel)
 VALUES (2043,'Darkmaul Citadel',791.0,-1822.5,181.5,5.9,0);
 UPDATE `creature_template` SET `ScriptName`='npc_northgate_citadel_entrance',`npcflag`=`npcflag`|1
-WHERE `entry` IN (156954,167183);
-UPDATE `creature` SET `npcflag`=`npcflag`|1 WHERE `map`=2175 AND `id` IN (156954,167183) AND `npcflag` IS NOT NULL;
+WHERE `entry` IN (156965,167183);
+UPDATE `creature` SET `npcflag`=`npcflag`|1 WHERE `map`=2175 AND `id` IN (156965,167183) AND `npcflag` IS NOT NULL;
 UPDATE `creature_template` SET `ScriptName`='boss_tunk' WHERE `entry`=157300;
 UPDATE `creature_template` SET `ScriptName`='boss_northgate_gorgroth' WHERE `entry`=156814;
 UPDATE `creature_template` SET `ScriptName`='npc_northgate_ritual_kalecgos' WHERE `entry`=156501;
 INSERT IGNORE INTO `spell_script_names` (`spell_id`,`ScriptName`) VALUES (308454,'spell_tunk_seismic_slam_selector');
 INSERT IGNORE INTO `creature_text`
-(CreatureID,GroupID,ID,Text,Type,Probability,`comment`)
+(CreatureID,GroupID,ID,Text,Type,Probability,BroadcastTextId,`comment`)
 VALUES
-(156814,0,0,'You will never stop my ritual!',14,100,'Darkmaul Citadel - Gor''groth engages'),
-(156814,1,0,'My life will seal the ritual!',14,100,'Darkmaul Citadel - Gor''groth sacrifices himself'),
-(156501,0,0,'The ritual still controls me. Hold it off while I break free!',14,100,'Darkmaul Citadel - Kalecgos under the ritual'),
-(156501,1,0,'The spell is broken. Come, let us leave this place.',12,100,'Darkmaul Citadel - Kalecgos freed');
+(156814,0,0,'Puny vermin! You will not stop the ritual! Not after all we have done!',14,100,185555,'Darkmaul Citadel - Gor''groth engages'),
+(156814,1,0,'We... will be... the final sacrifice!',14,100,185559,'Darkmaul Citadel - Gor''groth sacrifices himself'),
+(156501,0,0,'I can''t... control my actions! Survive while I... dispel this foul magic!',14,100,291073,'Darkmaul Citadel - Kalecgos under the ritual'),
+(156501,1,0,'Free at last! Let us leave this place at once!',12,100,291074,'Darkmaul Citadel - Kalecgos freed');
 
 UPDATE `creature_template` SET `faction`=35 WHERE `faction`=0 AND `entry` IN
 (156954,156961,156960,167183,167596,167598,167630,167632,167633,167675,167676,244389,244496,184841,187403);
--- The 70077 snapshot places Alliance /point after the final approach.
--- It is performed at the courtyard entrance, before the cooking steps.
-UPDATE `quest_objectives` SET `Order`=CASE `ID`
-    WHEN 389970 THEN 2 WHEN 390205 THEN 3 WHEN 389971 THEN 4 WHEN 389972 THEN 5 WHEN 389973 THEN 6 END
-WHERE `QuestID`=55981 AND `ID` IN (389970,390205,389971,389972,389973);
 
 UPDATE `creature_template` SET `ScriptName`='npc_northgate_kalecgos_travel',`npcflag`=`npcflag`|1 WHERE `entry` IN (244389,244496);
 
@@ -1218,9 +1206,9 @@ WHERE `ID` IN (85679,59975,59978,59981,59980,59979,59984,59985,90840,90842,90843
 SET @NorthgateCreature := (SELECT COALESCE(MAX(`guid`),0) FROM `creature`);
 INSERT INTO `creature` (`guid`,`id`,`map`,`zoneId`,`areaId`,`PhaseId`,`position_x`,`position_y`,`position_z`,`orientation`,`npcflag`,`StringId`,`spawnDifficulties`)
 WITH actors (`id`,`map`,`zoneId`,`areaId`,`phase`,`x`,`y`,`z`,`o`,`flags`,`role`,`difficulty`) AS (
-    SELECT 244496,2444,13644,13722,0,3699,-1886,4.2,2.0,3,'northgate_exiles_kalecgos_alliance_wild_coast','0'
+    SELECT 238913,2444,13644,13722,0,3699,-1886,4.2,2.0,3,'northgate_exiles_kalecgos_alliance_wild_coast','0'
     UNION ALL SELECT 244496,2444,13644,13722,0,3880,-1826,3.2,3.9,3,'northgate_exiles_kalecgos_horde_wild_coast','0'
-    UNION ALL SELECT 189077,2444,13644,13722,0,3704,-1885,4.5,2.1,2,'northgate_exiles_toddy_wild_coast','0'
+    UNION ALL SELECT 189022,2444,13644,13722,0,3704,-1885,4.5,2.1,2,'northgate_exiles_toddy_wild_coast','0'
     UNION ALL SELECT 184841,2444,13644,13722,0,3875,-1825,3.2,4.2,2,'northgate_exiles_naleidea_wild_coast','0'
     UNION ALL SELECT 187403,2444,13644,13722,0,3893,-1761,5.0,4.2,65537,'northgate_exiles_wild_coast_horde_inn','0'
 )
@@ -1233,19 +1221,13 @@ WHERE NOT EXISTS (
 );
 
 INSERT IGNORE INTO `creature_queststarter` (`id`,`quest`) VALUES
-(244496,87547),
-(244496,87555),
-(244496,87562),
 (244496,90840),
 (244496,90842),
 (244496,90843);
 
 INSERT IGNORE INTO `creature_questender` (`id`,`quest`) VALUES
-(244496,87547),
-(244496,87555),
 (244496,90840),
 (244496,90842),
-(189077,87562),
 (184841,90843);
 
 INSERT INTO `quest_template_addon` (`ID`,`PrevQuestID`) VALUES
@@ -1288,37 +1270,37 @@ INSERT IGNORE INTO `phase_area` (`AreaId`,`PhaseId`,`Comment`) VALUES
 
 INSERT IGNORE INTO `conditions` (`SourceTypeOrReferenceId`,`SourceGroup`,`SourceEntry`,`ElseGroup`,`ConditionTypeOrReference`,`ConditionValue1`,`ConditionValue2`,`NegativeCondition`,`Comment`) VALUES
 (26,13848,10424,20,6,469,0,0,'Alliance class lesson targets'),
-(26,13848,10424,20,47,55639,64,0,'Alliance class lesson targets'),
+(26,13848,10424,20,47,55194,64,0,'Alliance class lesson targets'),
 (26,13848,10424,20,47,55992,64,1,'Alliance class lesson targets'),
 (26,15385,10424,20,6,67,0,0,'Horde class lesson targets'),
-(26,15385,10424,20,47,59949,64,0,'Horde class lesson targets'),
+(26,15385,10424,20,47,59950,64,0,'Horde class lesson targets'),
 (26,15385,10424,20,47,59984,64,1,'Horde class lesson targets'),
 (26,13850,10424,20,6,469,0,0,'Alliance druids at the stone'),
 (26,13850,10424,20,47,59350,10,0,'Alliance druids at the stone'),
 (26,15386,10424,20,6,67,0,0,'Horde druids at the stone'),
 (26,15386,10424,20,47,59951,10,0,'Horde druids at the stone'),
 (26,13851,10424,20,6,469,0,0,'Alliance cloth and plate lesson sites'),
-(26,13851,10424,20,47,55639,64,0,'Alliance cloth and plate lesson sites'),
+(26,13851,10424,20,47,55194,64,0,'Alliance cloth and plate lesson sites'),
 (26,13851,10424,20,47,55992,64,1,'Alliance cloth and plate lesson sites'),
 (26,15387,10424,20,6,67,0,0,'Horde cloth and plate lesson sites'),
-(26,15387,10424,20,47,59949,64,0,'Horde cloth and plate lesson sites'),
+(26,15387,10424,20,47,59950,64,0,'Horde cloth and plate lesson sites'),
 (26,15387,10424,20,47,59984,64,1,'Horde cloth and plate lesson sites');
 
 SET @NorthgateCreature := (SELECT COALESCE(MAX(`guid`),0) FROM `creature`);
 INSERT INTO `creature` (`guid`,`id`,`map`,`zoneId`,`areaId`,`PhaseId`,`position_x`,`position_y`,`position_z`,`orientation`,`npcflag`,`StringId`,`spawnDifficulties`)
 WITH actors (`id`,`map`,`zoneId`,`areaId`,`phase`,`x`,`y`,`z`,`o`,`flags`,`role`,`difficulty`) AS (
-    SELECT 167309,2175,10424,10529,15385,182,-2282,81.95,0.53,3,'northgate_exiles_herbert_camp','0'
-    UNION ALL SELECT 167262,2175,10424,10529,15385,184,-2288,81.9,1.5,2,'northgate_exiles_crenna_camp','0'
+    SELECT 167309,2175,10424,10529,15388,182,-2282,81.95,0.53,3,'northgate_exiles_herbert_camp','0'
+    UNION ALL SELECT 166575,2175,10424,10529,15389,184,-2288,81.9,1.5,2,'northgate_exiles_crenna_camp','0'
     UNION ALL SELECT 167473,2175,10424,10530,15386,322.6,-2057.3,112.4,3.0,3,'northgate_exiles_crenna_stone','0'
-    UNION ALL SELECT 167291,2175,10424,10529,15385,188,-2278,81.93,5.0,3,'northgate_exiles_bo_camp','0'
+    UNION ALL SELECT 167308,2175,10424,10529,15385,188,-2278,81.93,5.0,3,'northgate_exiles_bo_camp','0'
     UNION ALL SELECT 164835,2175,10424,10529,13848,317,-2298,84.2,2.6,3,'northgate_exiles_keela_lesson','0'
-    UNION ALL SELECT 167291,2175,10424,10529,15385,316,-2299,84.2,2.6,3,'northgate_exiles_bo_lesson','0'
+    UNION ALL SELECT 167537,2175,10424,10529,15385,316,-2299,84.2,2.6,3,'northgate_exiles_bo_lesson','0'
     UNION ALL SELECT 162998,2175,10424,10588,13851,249,-2453,120,1.94,3,'northgate_exiles_yorah','0'
     UNION ALL SELECT 167179,2175,10424,10588,15387,256,-2465,120,1.94,3,'northgate_exiles_daelya','0'
     UNION ALL SELECT 163108,2175,10424,10529,13851,223,-2416,90,2.4,3,'northgate_exiles_branven','0'
     UNION ALL SELECT 167188,2175,10424,10529,15387,222,-2416,90,2.4,3,'northgate_exiles_shazul','0'
-    UNION ALL SELECT 162972,2175,10424,12851,13851,167,-2062,77,0.8,3,'northgate_exiles_coulston','0'
-    UNION ALL SELECT 167184,2175,10424,12851,15387,167,-2062,77,0.8,3,'northgate_exiles_drizza','0'
+    UNION ALL SELECT 163024,2175,10424,12851,13851,167,-2062,77,0.8,3,'northgate_exiles_coulston','0'
+    UNION ALL SELECT 167586,2175,10424,12851,15387,167,-2062,77,0.8,3,'northgate_exiles_drizza','0'
     UNION ALL SELECT 163209,2175,10424,10588,13851,399,-2295,108,4,1,'northgate_exiles_hubert','0'
     UNION ALL SELECT 167478,2175,10424,10588,15387,399,-2295,108,4,1,'northgate_exiles_sprag','0'
     UNION ALL SELECT 162943,2175,10424,10568,0,355,-2264,103,2.5,3,'northgate_exiles_hjalmar','0'
@@ -1355,8 +1337,6 @@ INSERT IGNORE INTO `creature_queststarter` (`id`,`quest`) VALUES
 (167309,59955),
 (156885,59347),
 (164835,59349),
-(167291,59956),
-(167291,59957),
 (156801,58923),
 (156801,58953),
 (156801,58917),
@@ -1371,13 +1351,9 @@ INSERT IGNORE INTO `creature_queststarter` (`id`,`quest`) VALUES
 (167179,60174),
 (163108,58960),
 (167188,59965),
-(162972,58933),
-(167184,59968),
 (162943,58915),
 (162943,59972),
-(163329,59002),
-(163329,59969),
-(167262,59951);
+(163329,59002);
 
 INSERT IGNORE INTO `creature_questender` (`id`,`quest`) VALUES
 (161666,59355),
@@ -1391,9 +1367,6 @@ INSERT IGNORE INTO `creature_questender` (`id`,`quest`) VALUES
 (167309,59954),
 (167309,59955),
 (164835,59347),
-(164835,59349),
-(167291,59956),
-(167216,59957),
 (162998,58923),
 (162998,58946),
 (167179,59958),
@@ -1402,8 +1375,6 @@ INSERT IGNORE INTO `creature_questender` (`id`,`quest`) VALUES
 (163108,58960),
 (167188,59961),
 (167188,59965),
-(162972,58917),
-(167184,59967),
 (156801,58933),
 (167216,59968),
 (163246,58962),
@@ -1413,26 +1384,24 @@ INSERT IGNORE INTO `creature_questender` (`id`,`quest`) VALUES
 (156801,58915),
 (167216,59972),
 (163329,59002),
-(163329,59969),
 (167473,59951);
 
 INSERT INTO `quest_template_addon` (`ID`,`PrevQuestID`) VALUES
-(59355,55639),
-(59347,55639),
-(58923,55639),
-(58953,55639),
-(58917,55639),
-(59002,55639),
-(58962,55639),
-(58914,55639),
-(59952,59949),
-(59956,59949),
-(59958,59949),
-(59961,59949),
-(59967,59949),
-(59969,59949),
-(59970,59949),
-(59971,59949),
+(59355,55194),
+(59347,55194),
+(58923,55194),
+(58953,55194),
+(58917,55194),
+(59002,0),
+(58962,55194),
+(58914,55194),
+(59952,59950),
+(59956,59950),
+(59958,59950),
+(59961,59950),
+(59967,59950),
+(59970,59950),
+(59971,59950),
 (59352,55882),
 (59954,59947)
 AS route
@@ -1442,8 +1411,6 @@ INSERT IGNORE INTO `conditions`
 (SourceTypeOrReferenceId,SourceGroup,SourceEntry,ElseGroup,ConditionTypeOrReference,ConditionValue1,ConditionValue2,Comment)
 VALUES
 (26,13836,10529,20,47,55882,74,'Meredy stays at camp after the return'),
-(26,15011,10424,20,47,55639,64,'Cole teaches class lessons after the pit'),
-(26,15447,10424,20,47,59949,64,'Throg teaches class lessons after the pit'),
 (26,13318,10424,20,47,55882,74,'Kee-La at the camp after the roost');
 INSERT IGNORE INTO `phase_area` (AreaId,PhaseId,Comment) VALUES
 (10424,15011,'Private Cole at the Ogre Ruins'),(10424,15447,'Grunt Throg at the Ogre Ruins'),
@@ -1452,11 +1419,7 @@ INSERT IGNORE INTO `phase_area` (AreaId,PhaseId,Comment) VALUES
 UPDATE `creature_template` SET `npcflag`=`npcflag`|3,`faction`=IF(`faction`=0,35,`faction`),
  `ScriptName`='npc_northgate_class_lesson'
 WHERE `entry` IN (156801,167216,156886,167309,164835,164907,167473,162998,167179,163108,167188,
-                    162972,167184,163209,167478,162943,161666,167215);
--- Bo also runs the Harpy Roost presentation. Use the class handler on the
--- two camp/lesson spawns only, and retain the captured Harpy Roost AI.
-UPDATE `creature` SET `ScriptName`='npc_northgate_class_lesson'
-WHERE `id`=167291 AND `map`=2175 AND `StringId` IN ('northgate_exiles_bo_camp','northgate_exiles_bo_lesson');
+                    163209,167478,162943,161666,167215);
 UPDATE `creature_template` SET `npcflag`=`npcflag`|2,`faction`=IF(`faction`=0,35,`faction`)
 WHERE `entry` IN (156885,156932,167262,163246,167481,163329);
 UPDATE `creature_template` SET `faction`=IF(`faction`=0,35,`faction`),`ScriptName`='npc_northgate_class_recruit'
@@ -1515,7 +1478,7 @@ SET @NorthgateTracking := (SELECT COALESCE(MAX(SpawnTrackingId),0) FROM `spawn_t
 DROP TEMPORARY TABLE IF EXISTS `northgate_exiles_class_tracking`;
 CREATE TEMPORARY TABLE `northgate_exiles_class_tracking`
 SELECT @NorthgateTracking + ROW_NUMBER() OVER (ORDER BY c.guid) AS TrackingId,c.guid AS SpawnId,c.PhaseId,
-       CASE c.id WHEN 163137 THEN '395224' WHEN 167592 THEN '397323' ELSE '395318 397337' END AS Objectives
+       CASE c.id WHEN 163137 THEN '395224' WHEN 167592 THEN '397323' ELSE '395318' END AS Objectives
 FROM `creature` c
 WHERE c.map=2175 AND c.id IN (163137,167592,163338)
   AND NOT EXISTS (SELECT 1 FROM `spawn_tracking` st WHERE st.SpawnType=0 AND st.SpawnId=c.guid);
@@ -1523,7 +1486,7 @@ INSERT INTO `spawn_tracking_template` (SpawnTrackingId,MapId,PhaseId)
 SELECT TrackingId,2175,PhaseId FROM `northgate_exiles_class_tracking`;
 INSERT INTO `spawn_tracking_quest_objective` (SpawnTrackingId,QuestObjectiveId)
 SELECT t.TrackingId,o.Objective FROM `northgate_exiles_class_tracking` t
-JOIN (SELECT 395224 AS Objective UNION ALL SELECT 397323 UNION ALL SELECT 395318 UNION ALL SELECT 397337) o
+JOIN (SELECT 395224 AS Objective UNION ALL SELECT 397323 UNION ALL SELECT 395318) o
 ON FIND_IN_SET(o.Objective,REPLACE(t.Objectives,' ',','))>0;
 INSERT INTO `spawn_tracking` (SpawnTrackingId,SpawnType,SpawnId,QuestObjectiveIds)
 SELECT TrackingId,0,SpawnId,Objectives FROM `northgate_exiles_class_tracking`;
@@ -1533,5 +1496,98 @@ CROSS JOIN (SELECT 0 AS State UNION ALL SELECT 1 UNION ALL SELECT 2) s
 WHERE c.map=2175 AND c.id IN (163137,167592,163338);
 DROP TEMPORARY TABLE `northgate_exiles_class_tracking`;
 
+-- What's Your Specialty? gives the faction mount. The quest script teaches Apprentice Riding.
+UPDATE `quest_template` SET `RewardItem1`=CASE `ID` WHEN 87547 THEN 25470 ELSE 25474 END,
+    `RewardAmount1`=1
+WHERE `ID` IN (87547,90840);
+
+UPDATE `quest_template` SET `AllowableRaces`=6130900294268439629 | 12261800583900083122 WHERE `ID`=59002;
+UPDATE `quest_template_addon` SET `PrevQuestID`=0 WHERE `ID`=59969 AND `PrevQuestID`=59949;
+INSERT IGNORE INTO `conditions`
+(`SourceTypeOrReferenceId`,`SourceGroup`,`SourceEntry`,`ElseGroup`,`ConditionTypeOrReference`,`ConditionValue1`,`NegativeCondition`,`Comment`) VALUES
+(19,0,59002,0,6,469,0,'A Shaman''s Duty - Alliance'),
+(19,0,59002,0,8,55194,0,'A Shaman''s Duty - After Alliance Stocking Up on Supplies'),
+(19,0,59002,1,6,67,0,'A Shaman''s Duty - Horde'),
+(19,0,59002,1,8,59950,0,'A Shaman''s Duty - After Horde Stocking Up on Supplies'),
+(19,0,59002,1,8,59969,1,'A Shaman''s Duty - Already rewarded on the old Horde quest');
+SET @NorthgateCreature := (SELECT COALESCE(MAX(`guid`),0) FROM `creature`);
+INSERT INTO `creature` (`guid`,`id`,`map`,`zoneId`,`areaId`,`PhaseId`,`position_x`,`position_y`,`position_z`,`orientation`,`npcflag`,`StringId`,`spawnDifficulties`)
+SELECT @NorthgateCreature+1,156960,2175,10424,10530,13842,712,-1873,187,3.6,2,'northgate_exiles_wrathion_terrace','0'
+WHERE NOT EXISTS (SELECT 1 FROM `creature` WHERE `map`=2175 AND `id`=156960 AND `PhaseId`=13842);
+
+INSERT IGNORE INTO `creature_queststarter` (`id`,`quest`) VALUES
+(156960,55989),(156965,55992),(238913,87547),(238913,87555),(238913,87562),
+(167308,59956),(167537,59957),(166575,59951),(163024,58933),(167586,59968);
+INSERT IGNORE INTO `creature_questender` (`id`,`quest`) VALUES
+(156960,55989),(156965,55990),(238913,55991),(238913,87547),(238913,87555),(189022,87562),
+(156807,59349),(167308,59956),(167212,59957),(163024,58917),(167586,59967);
+
+UPDATE `creature_template` SET `npcflag`=`npcflag`|3,`faction`=IF(`faction`=0,35,`faction`) WHERE `entry` IN (162972,167184);
+UPDATE `creature_template` SET `npcflag`=`npcflag`|2,`faction`=IF(`faction`=0,35,`faction`)
+WHERE `entry` IN (156960,166575,189022,238913,156965,167308,167537,163024,167586);
+UPDATE `creature_template` SET `ScriptName`='npc_northgate_kalecgos_travel',`npcflag`=`npcflag`|1 WHERE `entry`=238913;
+UPDATE `creature_template` SET `ScriptName`='npc_northgate_class_lesson',`npcflag`=`npcflag`|1
+WHERE `entry` IN (167308,167537,163024,167586);
+
+-- Phase the Alliance totems and their tracked spawns to the Alliance.
+INSERT IGNORE INTO `phase_area` (`AreaId`,`PhaseId`,`Comment`) VALUES (10424,15356,'Alliance harpy totems');
+INSERT IGNORE INTO `conditions`
+(`SourceTypeOrReferenceId`,`SourceGroup`,`SourceEntry`,`ConditionTypeOrReference`,`ConditionValue1`,`Comment`) VALUES
+(26,15356,0,6,469,'Alliance harpy totems');
+UPDATE `gameobject` SET `PhaseId`=15356,`PhaseGroup`=0 WHERE `map`=2175 AND `id`=327146;
+UPDATE `spawn_tracking_template` s
+JOIN `spawn_tracking` t ON t.`SpawnTrackingId`=s.`SpawnTrackingId` AND t.`SpawnType`=1
+JOIN `gameobject` g ON g.`guid`=t.`SpawnId`
+SET s.`PhaseId`=15356,s.`PhaseGroup`=0
+WHERE g.`map`=2175 AND g.`id`=327146;
+
+-- The Harpy Roost report has its own captain phase. Phase 13832 is the pit return.
+INSERT IGNORE INTO `phase_area` (`AreaId`,`PhaseId`,`Comment`) VALUES (10424,13852,'Alliance captain at the Harpy Roost report');
+INSERT IGNORE INTO `conditions`
+(`SourceTypeOrReferenceId`,`SourceGroup`,`SourceEntry`,`ElseGroup`,`ConditionTypeOrReference`,`ConditionValue1`,`ConditionValue2`,
+ `ConditionValue3`,`NegativeCondition`,`Comment`) VALUES
+(26,13852,10424,0,6,469,0,0,0,'Alliance captain at the Harpy Roost report'),
+(26,13852,10424,0,47,55882,10,0,0,'Camp report from the Harpy Roost'),
+(26,13840,10424,20,48,390131,0,1,1,'Alliance at Darkmaul Bridge before taking the disguise');
+
+UPDATE `creature` SET `PhaseId`=13848 WHERE `map`=2175 AND `id`=156885 AND `PhaseId`=13318;
+-- Keep the rescued trainers at camp on their own quest phases.
+INSERT IGNORE INTO `phase_area` (`AreaId`,`PhaseId`,`Comment`) VALUES
+(10424,15388,'Herbert at the Ogre Ruins'),
+(10424,15389,'Crenna at the Ogre Ruins');
+INSERT IGNORE INTO `conditions`
+(`SourceTypeOrReferenceId`,`SourceGroup`,`SourceEntry`,`ConditionTypeOrReference`,`ConditionValue1`,`ConditionValue2`,`NegativeCondition`,`Comment`) VALUES
+(26,15388,10424,6,67,0,0,'Herbert at the Ogre Ruins'),
+(26,15388,10424,8,59947,0,0,'Herbert returns from the Harpy Roost'),
+(26,15389,10424,6,67,0,0,'Crenna at the Ogre Ruins'),
+(26,15389,10424,8,59949,0,0,'Crenna returns from the pit'),
+(26,15389,10424,47,59951,10,1,'Crenna moves to the Druid Stone during the lesson');
+-- Archived Dragonflight transport templates. Their native paths 8658 and
+-- 8659 both still connect to Wild Coast in build 70077.
+INSERT INTO `gameobject_template`
+(`entry`,`type`,`displayId`,`name`,`size`,`Data0`,`Data1`,`Data2`,`Data5`,`Data6`,`Data7`,`VerifiedBuild`) VALUES
+(375041,15,75394,'The Defiant Dragonscale',1,8658,30,1,61,2523,21511,46924),
+(375073,15,51679,'The Rugged Dragonscale',1,8659,30,1,1,2524,21511,46924)
+AS transport
+ON DUPLICATE KEY UPDATE `type`=transport.`type`,`displayId`=transport.`displayId`,`Data0`=transport.`Data0`,
+    `Data1`=transport.`Data1`,`Data2`=transport.`Data2`,`Data5`=transport.`Data5`,`Data6`=transport.`Data6`,`Data7`=transport.`Data7`;
+INSERT IGNORE INTO `gameobject_template_addon` (`entry`,`flags`) VALUES (375041,0x100028),(375073,0x100028);
+SET @NorthgateTransport := (SELECT COALESCE(MAX(`guid`),0) FROM `transports`);
+INSERT IGNORE INTO `transports` (`guid`,`entry`,`name`) VALUES
+(@NorthgateTransport+1,375041,'Durotar and Waking Shores (The Defiant Dragonscale)'),
+(@NorthgateTransport+2,375073,'Stormwind and Waking Shores (The Rugged Dragonscale)');
+
 COMMIT;
 
+
+-- Second audit corrections (independent review, 2026-12-09).
+-- Private Cole: retail shows phase 15011 only in the camp subareas (gated on 55879);
+-- the zone-wide row made it unconditional for everyone.
+DELETE FROM `phase_area` WHERE `AreaId`=10424 AND `PhaseId`=15011;
+-- Monk trainers return to camp only after their Harpy Roost rescue.
+UPDATE `creature` SET `PhaseId`=13318 WHERE `map`=2175 AND `id`=156885 AND `PhaseId`=13848;
+UPDATE `quest_template_addon` SET `PrevQuestID`=55882 WHERE `ID`=59347;
+UPDATE `quest_template_addon` SET `PrevQuestID`=59947 WHERE `ID`=59956;
+UPDATE `creature` SET `PhaseId`=15388 WHERE `map`=2175 AND `StringId`='northgate_exiles_bo_camp';
+-- Keep terrace Wrathion off the ward rune.
+UPDATE `creature` SET `position_x`=717,`position_y`=-1879 WHERE `map`=2175 AND `StringId`='northgate_exiles_wrathion_terrace';

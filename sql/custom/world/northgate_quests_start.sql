@@ -162,7 +162,7 @@ WHERE `id` = 224782 AND `map` = 2739 AND `PhaseId` = 23761 AND `npcflag` IS NOT 
 UPDATE `quest_template`
 SET `AllowableRaces` = 6130900294268439629
 WHERE `ID` IN (55196, 55639, 55763, 55764, 55881, 55882, 55965, 58914, 58915, 58917, 58923, 58933, 58946,
-               58953, 58960, 58962, 59002, 59347, 59349, 59350, 59352,
+               58953, 58960, 58962, 59347, 59349, 59350, 59352,
                59354, 59355, 59356, 60168);
 
 UPDATE `quest_template`
@@ -170,6 +170,9 @@ SET `AllowableRaces` = 12261800583900083122
 WHERE `ID` IN (59943, 59944, 59945, 59946, 59947, 59948, 59949, 59951, 59952, 59953, 59954, 59955, 59956,
                59957, 59958, 59961, 59965, 59967, 59968, 59969, 59970,
                59971, 59972, 60162, 60174);
+
+-- Both factions use A Shaman's Duty.
+UPDATE `quest_template` SET `AllowableRaces` = 6130900294268439629 | 12261800583900083122 WHERE `ID` = 59002;
 
 -- Bo and Shuja already have roost spawns in phase 15354. The phase must
 -- come on when The Harpy Problem is accepted and persist until the handoff.

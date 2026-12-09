@@ -17,6 +17,8 @@
 
 #include "ScriptMgr.h"
 #include "InstanceScript.h"
+#include "ObjectMgr.h"
+#include "Player.h"
 #include "darkmaul_citadel.h"
 
 static constexpr ObjectData creatureData[] =
@@ -51,6 +53,14 @@ public:
             LoadObjectData(creatureData, {});
             LoadDoorData(doorData);
             LoadDungeonEncounterData(encounters);
+        }
+
+        void OnPlayerEnter(Player* player) override
+        {
+            // The entry objectives use script-triggered criteria for both factions.
+            uint32 objectiveId = player->GetTeamId() == TEAM_ALLIANCE ? 394461 : 397380;
+            if (QuestObjective const* objective = sObjectMgr->GetQuestObjective(objectiveId))
+                player->KillCreditCriteriaTreeObjective(*objective);
         }
     };
 

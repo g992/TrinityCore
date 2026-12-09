@@ -17,6 +17,7 @@
 
 
 #include "ScriptMgr.h"
+#include "CollectionMgr.h"
 #include "Containers.h"
 #include "DB2Stores.h"
 #include "GameObject.h"
@@ -46,6 +47,8 @@ constexpr uint32 DragonIsles = 2444;
 constexpr uint32 OgreDisguise = 298241;
 constexpr uint32 EscapeScene = 2379;
 constexpr uint32 TempestUnleashed = 970;
+constexpr uint32 LearnApprenticeRiding = 33389;
+constexpr uint16 ApprenticeRidingSkill = 75;
 constexpr Position CitadelEntrance = { 791.0f, -1822.5f, 181.5f, 5.9f };
 
 bool Alliance(Player const* player)
@@ -307,21 +310,15 @@ public:
         if (!DisguiseActive(_player))
             return true;
 
-        if (_player->IsAlive() && _player->HasAura(OgreDisguise))
+        if (_player->IsAlive())
         {
             bool alliance = Alliance(_player);
             uint32 quest = alliance ? 55981 : 59978;
-            // The objective IDs are retail. Build 70077's base AreaTrigger
-            // extract does not contain their legacy client trigger records.
-            if (_player->GetDistance(427.0f, -2065.0f, 129.0f) < 36.0f)
-                DisguiseAreaCredit(_player, quest, alliance ? 390204 : 397353);
-            if (_player->GetDistance(590.0f, -2061.0f, 160.0f) < 26.0f)
-                DisguiseAreaCredit(_player, quest, alliance ? 390205 : 397354);
-            if (_player->GetDistance(695.0f, -1897.0f, 185.0f) < 22.0f &&
-                _player->GetQuestObjectiveData(quest, alliance ? 389971 : 397355) &&
-                _player->GetQuestObjectiveData(quest, alliance ? 389972 : 397357) &&
-                (!alliance || _player->GetQuestObjectiveData(quest, 389970)))
-                DisguiseAreaCredit(_player, quest, alliance ? 389973 : 397356);
+            if (!_player->HasAura(OgreDisguise) &&
+                _player->GetQuestObjectiveData(quest, alliance ? 390131 : 397352))
+                _player->CastSpell(_player, OgreDisguise, true);
+            if (_player->HasAura(OgreDisguise))
+                CheckLocations(_player, quest, alliance);
         }
 
         _player->m_Events.AddEvent(this, Milliseconds(time) + 500ms, false);
@@ -329,6 +326,19 @@ public:
     }
 
 private:
+    static void CheckLocations(Player* player, uint32 quest, bool alliance)
+    {
+        // The objective IDs are retail. Build 70077's base AreaTrigger
+        // extract does not contain their legacy client trigger records.
+        if (player->GetDistance(427.0f, -2065.0f, 129.0f) < 36.0f)
+            DisguiseAreaCredit(player, quest, alliance ? 390204 : 397353);
+        if (player->GetDistance(590.0f, -2061.0f, 160.0f) < 26.0f)
+            DisguiseAreaCredit(player, quest, alliance ? 390205 : 397354);
+        if (player->GetDistance(695.0f, -1897.0f, 185.0f) < 22.0f &&
+            player->GetQuestObjectiveData(quest, alliance ? 389971 : 397355))
+            DisguiseAreaCredit(player, quest, alliance ? 389973 : 397356);
+    }
+
     Player* _player;
 };
 
@@ -360,6 +370,27 @@ void FinishDeparture(Player* player)
 }
 
 void ScheduleCoastTutorial(Player* player);
+
+void TeachCoastRiding(Player* player)
+{
+    if (player->GetPureSkillValue(SKILL_RIDING) < ApprenticeRidingSkill)
+        player->CastSpell(player, LearnApprenticeRiding, true);
+}
+
+void RestoreCoastRewards(Player* player)
+{
+    bool alliance = Alliance(player);
+    if (player->GetQuestStatus(alliance ? 87547 : 90840) != QUEST_STATUS_REWARDED)
+        return;
+
+    TeachCoastRiding(player);
+
+    // Characters who finished the previous version never received the mount item.
+    uint32 mountSpell = alliance ? 32235 : 32243;
+    CollectionMgr* collection = player->GetSession()->GetCollectionMgr();
+    if (!collection->GetAccountMounts().contains(mountSpell) && !player->HasItemCount(alliance ? 25470 : 25474, 1, true))
+        collection->AddMount(mountSpell, MOUNT_NEEDS_FANFARE);
+}
 
 class player_northgate_island : public PlayerScript
 {
@@ -395,7 +426,11 @@ public:
                 player->KillCreditCriteriaTreeObjective(*data);
     }
 
-    void OnLogin(Player* player, bool) override { RestoreDisguise(player); }
+    void OnLogin(Player* player, bool) override
+    {
+        RestoreCoastRewards(player);
+        RestoreDisguise(player);
+    }
     void OnMapChanged(Player* player) override { RestoreDisguise(player); }
     void OnMovieComplete(Player* player, uint32 movie) override
     {
@@ -570,6 +605,8 @@ struct npc_northgate_kalecgos_travel : ScriptedAI
         }
         else if (me->GetMapId() == DragonIsles)
         {
+            if (me->GetEntry() != (Alliance(player) ? 238913u : 244496u))
+                return true;
             player->PrepareQuestMenu(me->GetGUID());
             uint32 hearthQuest = Alliance(player) ? 87555 : 90842;
             if (player->GetQuestStatus(hearthQuest) == QUEST_STATUS_REWARDED)
@@ -615,7 +652,7 @@ struct npc_northgate_kalecgos_travel : ScriptedAI
             return true;
         }
 
-        if (option == 1 && me->GetMapId() == DragonIsles
+        if (option == 1 && me->GetMapId() == DragonIsles && me->GetEntry() == (Alliance(player) ? 238913u : 244496u)
             && player->GetQuestStatus(Alliance(player) ? 87555 : 90842) == QUEST_STATUS_REWARDED)
         {
             CloseGossipMenuFor(player);
@@ -700,10 +737,12 @@ class quest_northgate_wild_coast_tutorial : public QuestScript
 public:
     quest_northgate_wild_coast_tutorial() : QuestScript("quest_northgate_wild_coast_tutorial") { }
 
-    void OnQuestStatusChange(Player* player, Quest const*, QuestStatus, QuestStatus status) override
+    void OnQuestStatusChange(Player* player, Quest const* quest, QuestStatus, QuestStatus status) override
     {
         if (status == QUEST_STATUS_INCOMPLETE)
             ScheduleCoastTutorial(player);
+        else if (status == QUEST_STATUS_REWARDED && quest->GetQuestId() == (Alliance(player) ? 87547u : 90840u))
+            TeachCoastRiding(player);
     }
 };
 }

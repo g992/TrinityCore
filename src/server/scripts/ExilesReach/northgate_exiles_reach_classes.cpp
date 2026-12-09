@@ -139,17 +139,17 @@ constexpr LessonGossip Lessons[] =
     { 156886, 59354, 396405, "I'm ready to practice Polymorph." },
     { 167309, 59955, 397312, "I'm ready to practice Polymorph." },
     { 164835, 59347, 396372, "I'm ready to meditate." },
-    { 167291, 59956, 397314, "I'm ready to meditate." },
+    { 167308, 59956, 397314, "I'm ready to meditate." },
     { 164835, 59349, 396379, "I'm ready to spar." },
-    { 167291, 59957, 397316, "I'm ready to spar." },
+    { 167537, 59957, 397316, "I'm ready to spar." },
     { 162998, 58923, 395132, "What happened here?" },
     { 167179, 59958, 397318, "What happened here?" },
     { 162998, 58946, 395180, "Can you restore my Divine Shield?" },
     { 167179, 60174, 397770, "Can you restore my Divine Shield?" },
     { 163108, 58953, 395197, "What happened to these recruits?" },
     { 167188, 59961, 397321, "What happened to these recruits?" },
-    { 162972, 58917, 395113, "What happened to you?" },
-    { 167184, 59967, 397326, "What happened to you?" },
+    { 163024, 58917, 395113, "What happened to you?" },
+    { 167586, 59967, 397326, "What happened to you?" },
     { 163209, 58962, 395230, "Investigate the fallen warlock." },
     { 167478, 59970, 397341, "Investigate the fallen warlock." },
     { 162943, 58915, 395100, "I'm ready for your final duel." },
@@ -236,6 +236,12 @@ struct npc_northgate_class_lesson : ScriptedAI
             case 59349:
             case 59957:
                 CallActor(player, me, 164865);
+                break;
+            case 58917:
+            case 59967:
+                // The turn-in NPCs are separate entries from the quest's talk credit.
+                if (QuestObjective const* objective = sObjectMgr->GetQuestObjective(Lessons[action].Objective))
+                    player->KilledMonsterCredit(objective->ObjectID, me->GetGUID());
                 break;
             case 58946:
             case 60174:
@@ -391,12 +397,10 @@ struct npc_northgate_ghost_wolf : ScriptedAI
 
     bool OnGossipHello(Player* player) override
     {
-        uint32 quest = Side(player, 59002, 59969);
-        uint32 objective = Side(player, 395318, 397337);
         SpawnMetadata const* meta = sObjectMgr->GetSpawnMetadata(SPAWN_TYPE_CREATURE, me->GetSpawnId());
-        if (Active(player, quest) && player->IsQuestObjectiveComplete(quest, Side(player, 395317, 397336))
+        if (Active(player, 59002) && player->IsQuestObjectiveComplete(59002, 395317)
             && meta && meta->spawnTrackingData
-            && player->GetSpawnTrackingStateByObjective(meta->spawnTrackingData->SpawnTrackingId, objective) == SpawnTrackingState::Active)
+            && player->GetSpawnTrackingStateByObjective(meta->spawnTrackingData->SpawnTrackingId, 395318) == SpawnTrackingState::Active)
             player->KilledMonsterCredit(163338, me->GetGUID());
         return true;
     }
@@ -440,11 +444,10 @@ struct go_northgate_class_lesson : GameObjectAI
                 GrantLessonItem(player, Side(player, 58917, 59967), Side(player, 395148, 397327), 174916, me);
                 break;
             case 342366:
-                GrantLessonItem(player, Side(player, 59002, 59969), Side(player, 395312, 397335), 174968, me);
+                GrantLessonItem(player, 59002, 395312, 174968, me);
                 break;
             case 342365:
-                if (Active(player, Side(player, 59002, 59969)) &&
-                    player->IsQuestObjectiveComplete(Side(player, 59002, 59969), Side(player, 395312, 397335)))
+                if (Active(player, 59002) && player->IsQuestObjectiveComplete(59002, 395312))
                     player->KillCreditGO(342365, me->GetGUID());
                 break;
             case 342068:
@@ -467,12 +470,47 @@ struct go_northgate_class_lesson : GameObjectAI
     }
 };
 
+void UpgradeShamanQuest(Player* player)
+{
+    constexpr uint32 OldQuest = 59969;
+    constexpr uint32 SharedQuest = 59002;
+    QuestStatus status = player->GetQuestStatus(OldQuest);
+    if (status != QUEST_STATUS_INCOMPLETE && status != QUEST_STATUS_COMPLETE)
+        return;
+
+    Quest const* quest = sObjectMgr->GetQuestTemplate(SharedQuest);
+    if (!quest || !player->CanTakeQuest(quest, false))
+        return;
+
+    // The old quest stored its blossoms, campfire and wolf counters in the quest log.
+    int32 blossoms = player->GetQuestObjectiveData(OldQuest, 397335);
+    int32 campfire = player->GetQuestObjectiveData(OldQuest, 397336);
+    int32 wolves = player->GetQuestObjectiveData(OldQuest, 397337);
+    player->RemoveActiveQuest(OldQuest);
+    player->AddQuest(quest, nullptr);
+    for (QuestObjective const& objective : quest->GetObjectives())
+    {
+        switch (objective.ID)
+        {
+            case 395312: player->SetQuestObjectiveData(objective, blossoms); break;
+            case 395317: player->SetQuestObjectiveData(objective, campfire); break;
+            case 395318: player->SetQuestObjectiveData(objective, wolves); break;
+        }
+    }
+    if (player->CanCompleteQuest(SharedQuest))
+        player->CompleteQuest(SharedQuest);
+}
+
 class player_northgate_class_lessons : public PlayerScript
 {
 public:
     player_northgate_class_lessons() : PlayerScript("player_northgate_class_lessons") { }
 
-    void OnLogin(Player* player, bool) override { UpdateTrapOverride(player); }
+    void OnLogin(Player* player, bool) override
+    {
+        UpgradeShamanQuest(player);
+        UpdateTrapOverride(player);
+    }
     void OnMapChanged(Player* player) override { UpdateTrapOverride(player); }
 
     static void UpdateTrapOverride(Player* player)
