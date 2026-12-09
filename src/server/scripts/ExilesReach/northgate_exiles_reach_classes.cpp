@@ -17,6 +17,7 @@
 
 
 #include "ScriptMgr.h"
+#include "northgate_exiles_reach_locale.h"
 #include "CreatureAI.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
@@ -128,34 +129,35 @@ struct LessonGossip
     uint32 Quest;
     uint32 Objective;
     char const* Option;
+    char const* OptionRu;
 };
 
 constexpr LessonGossip Lessons[] =
 {
-    { 164907, 59350, 396388, "Show me how to commune with the Druid Stone." },
-    { 167473, 59951, 397298, "Show me how to commune with the Druid Stone." },
-    { 156886, 59355, 396411, "May I have an ice mote for my trap?" },
-    { 167309, 59952, 397302, "May I have an ice mote for my trap?" },
-    { 156886, 59354, 396405, "I'm ready to practice Polymorph." },
-    { 167309, 59955, 397312, "I'm ready to practice Polymorph." },
-    { 164835, 59347, 396372, "I'm ready to meditate." },
-    { 167308, 59956, 397314, "I'm ready to meditate." },
-    { 164835, 59349, 396379, "I'm ready to spar." },
-    { 167537, 59957, 397316, "I'm ready to spar." },
-    { 162998, 58923, 395132, "What happened here?" },
-    { 167179, 59958, 397318, "What happened here?" },
-    { 162998, 58946, 395180, "Can you restore my Divine Shield?" },
-    { 167179, 60174, 397770, "Can you restore my Divine Shield?" },
-    { 163108, 58953, 395197, "What happened to these recruits?" },
-    { 167188, 59961, 397321, "What happened to these recruits?" },
-    { 163024, 58917, 395113, "What happened to you?" },
-    { 167586, 59967, 397326, "What happened to you?" },
-    { 163209, 58962, 395230, "Investigate the fallen warlock." },
-    { 167478, 59970, 397341, "Investigate the fallen warlock." },
-    { 162943, 58915, 395100, "I'm ready for your final duel." },
-    { 162943, 59972, 397345, "I'm ready for your final duel." },
-    { 161666, 60168, 397753, "Let's practice taming and talk about the stables." },
-    { 167215, 60162, 397734, "Let's practice taming and talk about the stables." }
+    { 164907, 59350, 396388, "Show me how to commune with the Druid Stone.", "Покажи, как общаться с камнем друидов." },
+    { 167473, 59951, 397298, "Show me how to commune with the Druid Stone.", "Покажи, как общаться с камнем друидов." },
+    { 156886, 59355, 396411, "May I have an ice mote for my trap?", "Можно мне частицу льда для ловушки?" },
+    { 167309, 59952, 397302, "May I have an ice mote for my trap?", "Можно мне частицу льда для ловушки?" },
+    { 156886, 59354, 396405, "I'm ready to practice Polymorph.", "Я готов попрактиковаться в превращении." },
+    { 167309, 59955, 397312, "I'm ready to practice Polymorph.", "Я готов попрактиковаться в превращении." },
+    { 164835, 59347, 396372, "I'm ready to meditate.", "Я готов медитировать." },
+    { 167308, 59956, 397314, "I'm ready to meditate.", "Я готов медитировать." },
+    { 164835, 59349, 396379, "I'm ready to spar.", "Я готов к спаррингу." },
+    { 167537, 59957, 397316, "I'm ready to spar.", "Я готов к спаррингу." },
+    { 162998, 58923, 395132, "What happened here?", "Что здесь произошло?" },
+    { 167179, 59958, 397318, "What happened here?", "Что здесь произошло?" },
+    { 162998, 58946, 395180, "Can you restore my Divine Shield?", "Можешь восстановить мой Божественный щит?" },
+    { 167179, 60174, 397770, "Can you restore my Divine Shield?", "Можешь восстановить мой Божественный щит?" },
+    { 163108, 58953, 395197, "What happened to these recruits?", "Что случилось с этими новобранцами?" },
+    { 167188, 59961, 397321, "What happened to these recruits?", "Что случилось с этими новобранцами?" },
+    { 163024, 58917, 395113, "What happened to you?", "Что с тобой случилось?" },
+    { 167586, 59967, 397326, "What happened to you?", "Что с тобой случилось?" },
+    { 163209, 58962, 395230, "Investigate the fallen warlock.", "Осмотреть павшего чернокнижника." },
+    { 167478, 59970, 397341, "Investigate the fallen warlock.", "Осмотреть павшего чернокнижника." },
+    { 162943, 58915, 395100, "I'm ready for your final duel.", "Я готов к последнему поединку." },
+    { 162943, 59972, 397345, "I'm ready for your final duel.", "Я готов к последнему поединку." },
+    { 161666, 60168, 397753, "Let's practice taming and talk about the stables.", "Давай потренируемся в приручении и поговорим о стойлах." },
+    { 167215, 60162, 397734, "Let's practice taming and talk about the stables.", "Давай потренируемся в приручении и поговорим о стойлах." }
 };
 
 struct npc_northgate_class_lesson : ScriptedAI
@@ -188,7 +190,7 @@ struct npc_northgate_class_lesson : ScriptedAI
             {
                 LessonGossip const& lesson = Lessons[index];
                 char const* text = player->GetQuestStatus(lesson.Quest) == QUEST_STATUS_COMPLETE
-                    ? "Call back the Voidwalker." : lesson.Option;
+                    ? NgLoc(player, "Call back the Voidwalker.", "Призвать демона Бездны обратно.") : NgLoc(player, lesson.Option, lesson.OptionRu);
                 AddGossipItemFor(player, GossipOptionNpc::None, text, GOSSIP_SENDER_MAIN, index);
             }
         SendGossipMenuFor(player, DEFAULT_GOSSIP_MESSAGE, me->GetGUID());
@@ -270,7 +272,7 @@ struct npc_northgate_class_lesson : ScriptedAI
                 else if (!player->GetPet() && Progress(player, quest, Side(player, 397751, 397732)))
                     CallActor(player, me, PracticePetEntry(player));
                 else
-                    player->GetSession()->SendNotification("Dismiss your pet before calling the practice animal.");
+                    player->GetSession()->SendNotification(NgLoc(player, "Dismiss your pet before calling the practice animal.", "Отпустите питомца, прежде чем звать тренировочного зверя."));
                 break;
             default:
                 player->KilledMonsterCredit(me->GetEntry());

@@ -23,6 +23,7 @@
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "ScriptMgr.h"
+#include "../northgate_exiles_reach_locale.h"
 #include "TemporarySummon.h"
 
 namespace
@@ -248,7 +249,7 @@ struct npc_northgate_ritual_kalecgos : ScriptedAI
         if (_instance->GetBossState(DATA_KALECGOS) != DONE)
             return true;
 
-        AddGossipItemFor(player, GossipOptionNpc::None, "I'm ready to leave Darkmaul Citadel.", GOSSIP_SENDER_MAIN, 0);
+        AddGossipItemFor(player, GossipOptionNpc::None, NgLoc(player, "I'm ready to leave Darkmaul Citadel.", "Я готов покинуть цитадель Мрачной Утробы."), GOSSIP_SENDER_MAIN, 0);
         SendGossipMenuFor(player, DEFAULT_GOSSIP_MESSAGE, me->GetGUID());
         return true;
     }

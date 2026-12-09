@@ -17,6 +17,7 @@
 
 
 #include "ScriptMgr.h"
+#include "northgate_exiles_reach_locale.h"
 #include "CollectionMgr.h"
 #include "Containers.h"
 #include "DB2Stores.h"
@@ -87,7 +88,7 @@ struct npc_northgate_pit_escape : ScriptedAI
         if (!CanEscapePit(player) || me->GetEntry() != (Alliance(player) ? 156929u : 167254u))
             return true;
 
-        AddGossipItemFor(player, GossipOptionNpc::None, "I'm ready. Get us out of here!", GOSSIP_SENDER_MAIN, 0);
+        AddGossipItemFor(player, GossipOptionNpc::None, NgLoc(player, "I'm ready. Get us out of here!", "Я готов. Вытащи нас отсюда!"), GOSSIP_SENDER_MAIN, 0);
         SendGossipMenuFor(player, DEFAULT_GOSSIP_MESSAGE, me->GetGUID());
         return true;
     }
@@ -267,7 +268,7 @@ struct npc_northgate_disguise_mage : ScriptedAI
         if (!CanDisguise(player))
             return true;
 
-        AddGossipItemFor(player, GossipOptionNpc::None, "I'm ready for the ogre disguise.", GOSSIP_SENDER_MAIN, 0);
+        AddGossipItemFor(player, GossipOptionNpc::None, NgLoc(player, "I'm ready for the ogre disguise.", "Я готов переодеться огром."), GOSSIP_SENDER_MAIN, 0);
         SendGossipMenuFor(player, DEFAULT_GOSSIP_MESSAGE, me->GetGUID());
         return true;
     }
@@ -555,7 +556,7 @@ struct npc_northgate_citadel_entrance : ScriptedAI
         InitGossipMenuFor(player, 0);
         player->PrepareQuestMenu(me->GetGUID());
         if (me->GetMapId() == Island && Active(player, Alliance(player) ? 55992 : 59984) && !player->GetGroup())
-            AddGossipItemFor(player, GossipOptionNpc::None, "Enter Darkmaul Citadel on my own.", GOSSIP_SENDER_MAIN, 0);
+            AddGossipItemFor(player, GossipOptionNpc::None, NgLoc(player, "Enter Darkmaul Citadel on my own.", "Войти в цитадель Мрачной Утробы в одиночку."), GOSSIP_SENDER_MAIN, 0);
         SendGossipMenuFor(player, DEFAULT_GOSSIP_MESSAGE, me->GetGUID());
         return true;
     }
@@ -582,7 +583,7 @@ struct npc_northgate_wild_coast_innkeeper : ScriptedAI
         if (player->GetMapId() != DragonIsles || Alliance(player))
             return true;
 
-        AddGossipItemFor(player, GossipOptionNpc::Binder, "Make this inn my home.", GOSSIP_SENDER_MAIN, 0);
+        AddGossipItemFor(player, GossipOptionNpc::Binder, NgLoc(player, "Make this inn my home.", "Я хочу остановиться в этой таверне."), GOSSIP_SENDER_MAIN, 0);
         SendGossipMenuFor(player, DEFAULT_GOSSIP_MESSAGE, me->GetGUID());
         return true;
     }
@@ -600,8 +601,8 @@ struct npc_northgate_kalecgos_travel : ScriptedAI
             QuestStatus status = player->GetQuestStatus(Alliance(player) ? 55991 : 59985);
             if (status != QUEST_STATUS_INCOMPLETE && status != QUEST_STATUS_COMPLETE)
                 return true;
-            AddGossipItemFor(player, GossipOptionNpc::None, "Take me to the Wild Coast.", GOSSIP_SENDER_MAIN, 0,
-                "Travel to the Dragon Isles?", 0, false);
+            AddGossipItemFor(player, GossipOptionNpc::None, NgLoc(player, "Take me to the Wild Coast.", "Отправь меня на Дикое побережье."), GOSSIP_SENDER_MAIN, 0,
+                NgLoc(player, "Travel to the Dragon Isles?", "Отправиться на Драконьи острова?"), 0, false);
         }
         else if (me->GetMapId() == DragonIsles)
         {
@@ -610,7 +611,7 @@ struct npc_northgate_kalecgos_travel : ScriptedAI
             player->PrepareQuestMenu(me->GetGUID());
             uint32 hearthQuest = Alliance(player) ? 87555 : 90842;
             if (player->GetQuestStatus(hearthQuest) == QUEST_STATUS_REWARDED)
-                AddGossipItemFor(player, GossipOptionNpc::None, Alliance(player) ? "Take me to Stormwind." : "Take me to Orgrimmar.",
+                AddGossipItemFor(player, GossipOptionNpc::None, Alliance(player) ? NgLoc(player, "Take me to Stormwind.", "Отправь меня в Штормград.") : NgLoc(player, "Take me to Orgrimmar.", "Отправь меня в Оргриммар."),
                     GOSSIP_SENDER_MAIN, 1);
         }
         else
